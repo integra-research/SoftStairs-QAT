@@ -4,7 +4,7 @@ import warnings
 from typing import Optional, Dict, List, Set
 from peft import PeftModel
 
-from softstairs_qat.core.soft_stairs import SoftStairs, softstairs_naive, SoftStairsShifted, ScaledSoftStairs
+from softstairs_qat.core.soft_stairs import SoftStairs, softstairs_naive, SoftStairsShifted, ScaledSoftStairs, PowerCodeWarp
 from softstairs_qat.core.variance_controller import VarianceController
 from softstairs_qat.core.quantization_params import QuantizationParamsCalculator
 from softstairs_qat.wrappers.config import QuantizationConfig
@@ -174,6 +174,14 @@ class SoftStairsQuantizer:
 
         self._ws = getattr(config, 'weight_scale', 1.0)
 
+        # Learnable power warp of the code lattice (see PowerCodeWarp).
+        # getattr defaults keep old QuantizationConfig objects (constructed
+        # before the field existed, e.g. unpickled configs) working: the
+        # warp is off unless explicitly enabled, which is bit-identical to
+        # the unwarped quantizer.
+        self._code_warp = getattr(config, 'code_warp', False)
+        self._code_warp_per_row = getattr(config, 'code_warp_per_row', False)
+
         self._scales: Dict[str, torch.Tensor] = {}
         self._zero_points: Dict[str, torch.Tensor] = {}
         self._q_min: Dict[str, int] = {}
@@ -293,8 +301,11 @@ class SoftStairsQuantizer:
                 For LoRA mode: freeze base weight in code space; init existing PEFT adapters
                 via VarianceController (do not register lora_A/lora_B yourself).
                 """
-        with torch.no_grad():            
-            for name_m, module in self.model.named_modules():
+        with torch.no_grad():
+            # list(): this loop attaches submodules (the code-lattice warps),
+            # which would otherwise be picked up by the lazy named_modules()
+            # generator and get warps registered recursively.
+            for name_m, module in list(self.model.named_modules()):
                 if not self._should_quantize_module(name_m):
                     continue
                             
@@ -323,6 +334,26 @@ class SoftStairsQuantizer:
                         delattr(module, name_p)
 
                     module.register_buffer(name_p, parameter)
+
+                    if self._code_warp:
+                        # Learnable code-lattice warp, attached as a submodule
+                        # so theta is part of the model's parameters/state_dict
+                        # (named e.g. 'weight_warp.theta') and moves with .to().
+                        per_row = self._code_warp_per_row and parameter.dim() >= 2
+                        theta_shape = (
+                            (parameter.shape[0],) + (1,) * (parameter.dim() - 1)
+                            if per_row else ()
+                        )
+                        module.add_module(
+                            f'{name_p}_warp',
+                            PowerCodeWarp(
+                                n_bits=self.config.n_bits,
+                                q_min=self._get_q_min(),
+                                q_max=self._get_q_max(),
+                                theta_shape=theta_shape,
+                                theta_init=getattr(self.config, 'code_warp_theta_init', 0.0),
+                            ),
+                        )
 
     @torch.no_grad()
     def _recalculate_scales(self) -> None:
@@ -393,6 +424,19 @@ class SoftStairsQuantizer:
             self._hook_handles.append(module.register_forward_pre_hook(self._make_pre_hook(name_m)))
 
 
+    def _get_warp(self, module: nn.Module, base_param_name: str) -> Optional[PowerCodeWarp]:
+        """Return the ``PowerCodeWarp`` submodule registered for a quantized
+        parameter (``{base_param_name}_warp``), or ``None`` when the warp is
+        disabled or no warp was registered for this parameter."""
+        if not self._code_warp:
+            return None
+        return getattr(module, f'{base_param_name}_warp', None)
+
+    def _module_for_parameter(self, full_name: str) -> nn.Module:
+        """Resolve the owning module of a ``*._orig`` parameter full name."""
+        module_path = full_name.rsplit('.', 1)[0]
+        return self.model.get_submodule(module_path)
+
     def _make_pre_hook(self, layer_name: str):
         """
         Creates SoftStairs pre-hook; selects LoRA vs standard by is_lora.
@@ -446,8 +490,18 @@ class SoftStairsQuantizer:
                 )
             if self.config.clamp_codes:
                 integer_luft = 0.5
+<<<<<<< Updated upstream
                 W_soft = W_soft.clamp(self._q_min[base_name] - integer_luft,
                                     self._q_max[base_name] + integer_luft)
+=======
+                W_soft = W_soft.clamp(self._q_min[base_name] - integer_luft, self._q_max[base_name] + integer_luft)
+            warp = self._get_warp(layer, name_p[:-len(self._orig_suffix)])
+            if warp is not None:
+                # Learnable code-lattice warp: applied after clamping and
+                # before downscaling, so training sees the warped soft codes
+                # and the gradient w.r.t. theta flows through this point.
+                W_soft = warp(W_soft)
+>>>>>>> Stashed changes
             W_soft = self.downscale_parameter(W_soft, full_name)
 
             setattr(module, name_p[:-len(self._orig_suffix)], W_soft)
@@ -473,11 +527,17 @@ class SoftStairsQuantizer:
                         self.config.async_t_factor,
                         self._f,
                 ).clamp(self._q_min[self._base_parameter_name(name_p)], self._q_max[self._base_parameter_name(name_p)]).round()
-                W_soft = self.downscale_parameter(W_int, name_p)
 
                 name_orig = name_p[:-len(self._orig_suffix)]
                 module_path, _, attr_name = name_orig.rpartition('.')
                 module = model.get_submodule(module_path)
+
+                warp = self._get_warp(module, attr_name)
+                if warp is not None:
+                    # Deployed code k dequantizes to W(k), not k.
+                    W_int = warp(W_int)
+                W_soft = self.downscale_parameter(W_int, name_p)
+
                 setattr(module, attr_name, W_soft)
         self.deactivate_hooks()
 
@@ -574,8 +634,10 @@ class SoftStairsQuantizer:
         """Split the mean per-element quantization error into rounding and clamping parts.
 
         The deployed integer code is ``round(clamp(W, q_min, q_max))`` in code
-        space, matching ``fake_quantize``/``finalize``. The error ``W - code``
-        decomposes exactly into two disjoint parts:
+        space, matching ``fake_quantize``/``finalize``; with the code-lattice
+        warp enabled (``config.code_warp``) the deployed level is ``W(code)``
+        instead of ``code``, and the error is measured against it. The error
+        ``W - code`` decomposes exactly into two disjoint parts:
 
         * rounding error: ``clamp(W, q_min, q_max) - round(clamp(W, q_min, q_max))``,
           nonzero for in-range weights that have not settled on a code yet;
@@ -614,8 +676,19 @@ class SoftStairsQuantizer:
 
                 W_clamped = W.clamp(q_min, q_max)
                 code = W_clamped.round()
+                # The deployed value in code coordinates is the warped level
+                # W(code) when the code-lattice warp is enabled (identity
+                # otherwise), matching fake_quantize/finalize.
+                deployed = code
+                warp_module = None
+                if self._code_warp:
+                    owner = self._module_for_parameter(name_p)
+                    attr = name_p.rsplit('.', 1)[1][:-len(self._orig_suffix)]
+                    warp_module = self._get_warp(owner, attr)
+                if warp_module is not None:
+                    deployed = warp_module(code)
                 clamp_part = W - W_clamped
-                round_part = W_clamped - code
+                round_part = W_clamped - deployed
 
                 rounding += round_part.abs().sum()
                 clamping += clamp_part.abs().sum()
@@ -781,10 +854,17 @@ class SoftStairsQuantizer:
                         RuntimeWarning,
                         stacklevel=2,
                     )
+                # The warp is applied AFTER the strict-int cast attempt:
+                # warped levels W(k) are non-integer, so the deployed float
+                # values are W(k), matching fake_quantize exactly.
+                W_int = W_int.float()
+                warp = self._get_warp(module, orig_name)
+                if warp is not None:
+                    W_int = warp(W_int)
                 # The deployed float parameter holds dequantized values (the exact
                 # inverse affine map of the stored integer codes), matching the
                 # fake_quantize buffers so both paths produce the same model.
-                W_deploy = self.downscale_parameter(W_int.float(), base_name)
+                W_deploy = self.downscale_parameter(W_int, base_name)
                 deployed.append((orig_name, W_deploy))
 
             # Strip the aux parameters and hook buffers BEFORE registering the
@@ -804,6 +884,11 @@ class SoftStairsQuantizer:
 
             for orig_name, W_deploy in deployed:
                 module.register_parameter(orig_name, nn.Parameter(W_deploy.float()))
+                # The warp is baked into the deployed values W(k); the warp
+                # submodule (theta + width buffers) is dead weight afterwards.
+                warp_name = f'{orig_name}_warp'
+                if hasattr(module, warp_name):
+                    delattr(module, warp_name)
 
             for attr_name in ['_ss_a_param', '_ss_b_param', 'lora_A_quant', 'lora_B_quant']:
                 if hasattr(module, attr_name):

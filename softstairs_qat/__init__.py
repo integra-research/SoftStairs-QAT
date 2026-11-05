@@ -10,7 +10,7 @@ from softstairs_qat.core.optimizers import SSAG, SSAGatedM, SSAGatedV
 from softstairs_qat.wrappers import QuantizationConfig
 from softstairs_qat.utils import DeviceResolver, ReproducibilityManager, TScheduler, TSchedulerType, configure_logging
 from softstairs_qat.core.variance_controller import VarianceController
-from softstairs_qat.core.soft_stairs import SoftStairs
+from softstairs_qat.core.soft_stairs import PowerCodeWarp, SoftStairs
 
 __all__ = [
     "SoftStairsQuantizer",
@@ -18,6 +18,14 @@ __all__ = [
     "BoundedSoftStairs",
     "BoundedSoftStairsQuantizeFunction",
     "EarlyFinishFrequencyScheduler",
+    "SoftCodeQuantizer",
+    "ProxStairsQuantizer",
+    "ConfidenceStairsQuantizer",
+    "AdaRoundResidualQuantizer",
+    "StagedLatticeQuantizer",
+    "PerChannelScaleQuantizer",
+    "attach_code_vote",
+    "finalize_with_code_vote",
     "SSAG",
     "SSAGatedM",
     "SSAGatedV",
@@ -28,5 +36,6 @@ __all__ = [
     "TSchedulerType",
     "configure_logging",
     "VarianceController",
+    "PowerCodeWarp",
     "SoftStairs",
 ]

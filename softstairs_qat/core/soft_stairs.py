@@ -4,6 +4,7 @@ import math
 from typing import Optional
 
 import torch
+import torch.nn as nn
 
 def softstairs_naive(x, t, normalized=False, async_t_factor=1., frequency=1.):
      """Function which aplies SS according to autograd. normalized is deprecated"""
@@ -229,5 +230,97 @@ class ScaledSoftStairs(SoftStairs):
             return 1.
 
         return 2 / self.t - 1
-        
-        
+
+
+class PowerCodeWarp(nn.Module):
+    """Learnable power warp of the quantization code lattice.
+
+    Maps a code-space value ``s`` to
+
+        W(s) = warp_scale * (c + sign(s - c) |s - c|^gamma),
+
+    where ``c = (q_min + q_max) / 2`` is the code-window center. The warp
+    has two learnable parameters:
+
+    * ``theta`` sets the exponent through a scaled softplus,
+      ``gamma = softplus(theta, beta=ln 2) = ln(1 + 2**theta) / ln 2``,
+      so ``gamma > 0`` holds structurally and ``theta = 0`` gives
+      ``gamma = 1`` exactly. ``gamma < 1`` fattens the spacing of levels
+      near the center relative to the outer levels; ``gamma > 1`` does the
+      opposite (the classical companding / gamma-correction shape).
+    * ``warp_scale`` (init 1) rescales the whole warped coordinate; it can
+      re-normalize the range after the exponent bends it. Note it also
+      scales the center itself.
+
+    ``theta = 0`` with ``warp_scale = 1`` is the exact identity, ``W(s) = s``.
+
+    In the quantizer the warp is applied to the *soft* code output after
+    clamping and before downscaling, and at deployment the integer code
+    ``k`` dequantizes to ``W(k)`` instead of ``k`` — a closed-form,
+    LUT-free non-uniform codebook.
+    """
+
+    _NORM_CONST = torch.log(torch.scalar_tensor(2.))
+
+    def __init__(
+        self,
+        n_bits: int,
+        q_min: Optional[int] = None,
+        q_max: Optional[int] = None,
+        theta_shape: Tuple[int, ...] = (),
+        theta_init: float = 0.0,
+    ) -> None:
+        """Initialize the warp.
+
+        Args:
+            n_bits: Quantization bit width; used to derive the signed code
+                window ``[-2**(n_bits-1), 2**(n_bits-1) - 1]`` when
+                ``q_min``/``q_max`` are not given explicitly.
+            q_min: Minimum quantized code. Override for non-signed windows
+                (e.g. unsigned: ``q_min=0, q_max=2**n_bits - 1``).
+            q_max: Maximum quantized code (same defaulting as ``q_min``).
+            theta_shape: Broadcast shape of the learnable ``theta`` and
+                ``warp_scale`` parameters (e.g. ``(rows,) + (1,) * (ndim - 1)``
+                for a per-row warp of an ``ndim``-dimensional weight). Empty
+                tuple gives a single per-tensor scalar.
+            theta_init: Initial value of ``theta``; ``0.0`` is the identity
+                exponent (``gamma = 1``).
+        """
+        super().__init__()
+        if q_min is None:
+            q_min = -2 ** (n_bits - 1)
+        if q_max is None:
+            q_max = 2 ** (n_bits - 1) - 1
+        center = (q_min + q_max) / 2.0
+        self.register_buffer("center", torch.tensor(center))
+        self.theta = nn.Parameter(torch.full(theta_shape, float(theta_init)))
+        self.warp_scale = nn.Parameter(torch.full(theta_shape, 1.0))
+
+    @property
+    def gamma(self) -> torch.Tensor:
+        """The (positive) warp exponent, ``softplus(theta, beta=ln 2)``."""
+        return torch.nn.functional.softplus(self.theta, beta=self._NORM_CONST)
+
+    def forward(self, s: torch.Tensor) -> torch.Tensor:
+        """Apply the power warp to code-space values ``s``.
+
+        The warp is evaluated as the additive shift ``W(s) - s`` (times
+        ``warp_scale``) rather than round-tripping through ``s - c + c``,
+        so at ``theta = 0, warp_scale = 1`` the shift vanishes exactly and
+        the map is bit-identical to the identity. The magnitude uses
+        ``|s - c|`` so the negative half of the window never sees a
+        fractional power of a negative base.
+
+        Args:
+            s: Tensor of code-space values (soft or integer codes).
+
+        Returns:
+            Warped values with the same shape as ``s``. Bit-exact identity
+            at the default parameters.
+        """
+        gamma = self.gamma
+        d = s - self.center
+        signs = torch.sign(d)
+        mag = torch.pow(d.abs(), gamma)
+        shift = signs * mag - d
+        return (s + shift) * self.warp_scale

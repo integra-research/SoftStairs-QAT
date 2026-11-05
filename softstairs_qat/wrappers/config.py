@@ -55,6 +55,25 @@ class QuantizationConfig:
     d_cap_anneal: bool = False
     d_cap_smooth: bool = False
 
+    # --- V3 concept prototypes (softstairs_qat/core/soft_stairs_v3.py) ---
+    # concept_coef: strength of the concept regularizer (ProxStairs signature
+    # loss, AdaRoundResidual h-regularizer); annealed in linearly with training
+    # progress. 0 disables the regularizer.
+    concept_coef: float = 0.0
+    # ConfidenceStairsQuantizer: per-weight freeze thresholds. Theta anneals
+    # theta_start -> theta_end over training; weights whose boundary-margin EMA
+    # exceeds theta are frozen (their backward gate is multiplied by ~0).
+    conf_theta_start: float = 0.05
+    conf_theta_end: float = 0.35
+    # AdaRoundResidualQuantizer: fraction of training over which the rounding
+    # residual h is annealed to zero (deploy consistency requires a -> 0).
+    concept_anneal_frac: float = 0.7
+    # StagedLatticeQuantizer: staircase-frequency stages of the lattice
+    # curriculum (e.g. (4.0, 2.0, 1.0)) with t re-softened at each stage
+    # boundary. lattice_fracs: per-stage duration fractions (uniform if None).
+    lattice_stages: Optional[Tuple[float, ...]] = None
+    lattice_fracs: Optional[Tuple[float, ...]] = None
+
     # Constant weight-scale factor folded into the stored quantization scale:
     # the weights entering quantization are W' = weight_scale * W, so the
     # init-time code window is occupied up to `weight_scale` (90% by default),
@@ -89,6 +108,22 @@ class QuantizationConfig:
     # window from a single (possibly outlier-heavy) min/max.
     moving_average: bool = False
     averaging_constant: float = 0.01
+    # Learnable power warp of the code lattice (PowerCodeWarp): after
+    # clamping and before downscaling, soft codes s are mapped through
+    #   W(s) = warp_scale * (c + sign(s - c) |s - c|^gamma),
+    #   c = (q_min + q_max) / 2,  gamma = softplus(theta, beta=ln 2),
+    # a classical companding shape: gamma < 1 fattens the spacing of levels
+    # near the center, gamma > 1 compresses it; warp_scale (learnable, init 1)
+    # re-normalizes the warped range. theta = 0 (gamma = 1) with warp_scale = 1
+    # is the exact identity, so the default is bit-identical to the unwarped
+    # quantizer. At deployment the integer code k dequantizes to W(k) instead
+    # of k (fake_quantize and finalize apply the warp to the rounded codes).
+    # The theta/warp_scale parameters are registered per quantized weight
+    # (optionally per output row) and optimized by the user's optimizer like
+    # any other parameter.
+    code_warp: bool = False
+    code_warp_per_row: bool = False
+    code_warp_theta_init: float = 0.0
 
     # Offload tensors saved by the quantization function to host memory.
     offload_quantizer_inputs: bool = False
