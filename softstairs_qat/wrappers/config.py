@@ -16,6 +16,7 @@ class QuantizationConfig:
     # Deprecated: no longer read anywhere (the half-shifted upscale was
     # removed). Kept only so old checkpoints/hparams that carry the key still
     # reconstruct; do not set it in new code.
+    per_row: bool = False
     half_shift: bool = False
     target_modules: Optional[Tuple[Type[Any], ...]] = None
     is_lora: bool = False
@@ -78,7 +79,8 @@ class QuantizationConfig:
 
     # Moving-average scale tracking (SoftStairsQuantizer only), mirroring
     # torch.ao.quantization.observer.MovingAverageMinMaxObserver:
-    # running_min / running_max are updated on every forward as
+    # running_min / running_max are updated on each quantizer.step() after
+    # optimizer.step() as
     #   x = (1 - averaging_constant) * x + averaging_constant * current
     # (first observation initializes the running stats exactly), and the
     # stored scale / zero-point are recomputed from them. Disabled by default
@@ -87,3 +89,6 @@ class QuantizationConfig:
     # window from a single (possibly outlier-heavy) min/max.
     moving_average: bool = False
     averaging_constant: float = 0.01
+
+    # Offload tensors saved by the quantization function to host memory.
+    offload_quantizer_inputs: bool = False

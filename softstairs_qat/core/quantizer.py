@@ -15,6 +15,7 @@ EPSILON = 1e-6
 R_CHANGE_THRESHOLD = 1e-12
 VARIANCE_CONSTRAINT_INTERVAL = 10
 
+from contextlib import nullcontext
 from functools import partial 
 
 
@@ -33,7 +34,9 @@ class SoftStairsQuantizeFunction(torch.autograd.Function):
     def forward(ctx, x: torch.Tensor, t: float, normalized: bool = True, async_t_factor: float = 1., frequency: float = 1.) -> torch.Tensor:
         soft = ScaledSoftStairs(t=t, normalized=normalized, async_t_factor=async_t_factor, scale=frequency)
         x_soft = soft.forward(x)
-        ctx.save_for_backward(x)
+        ctx.identity_backward = min(t * async_t_factor, 1.) == 1.
+        if not ctx.identity_backward:
+            ctx.save_for_backward(x)
         ctx.t = t
         ctx.modified = normalized
         ctx.async_t_factor = async_t_factor
@@ -42,6 +45,8 @@ class SoftStairsQuantizeFunction(torch.autograd.Function):
     
     @staticmethod
     def backward(ctx, grad_output: torch.Tensor):
+        if ctx.identity_backward:
+            return grad_output, None, None, None, None
         (x,) = ctx.saved_tensors
         soft = ScaledSoftStairs(t=ctx.t, normalized=ctx.modified, async_t_factor=ctx.async_t_factor, scale=ctx.frequency)
         grad = grad_output * soft.derivative(x)
@@ -137,16 +142,16 @@ class SoftStairsQuantizer:
         config: QuantizationConfig,
         excluded_modules: Optional[Set[str]] = None,
         verbose=False,
-        per_row: bool = False,
     ):
         if getattr(model, self._check_field, False):
             raise RuntimeError('Attempting to double wrap model with SSQuant')
+        if config.moving_average and not 0 <= config.averaging_constant <= 1:
+            raise ValueError('averaging_constant must be between 0 and 1')
         
         self._is_active = True 
         self.model = model
         self.config = config
         self.verbose=verbose
-        self.per_row = per_row
         # self.total_steps = config.t_step
         self.current_step = 0
 
@@ -174,8 +179,11 @@ class SoftStairsQuantizer:
         self._q_min: Dict[str, int] = {}
         self._q_max: Dict[str, int] = {}
 
+        self.per_row = config.per_row   
         self._moving_average = config.moving_average
         self._averaging_constant = config.averaging_constant
+        self._running_min: Dict[str, torch.Tensor] = {}            
+        self._running_max: Dict[str, torch.Tensor] = {}  
 
         # self._is_lora = config.is_lora
         # self._adapter_name = getattr(config, "adapter_name", "default")
@@ -245,11 +253,10 @@ class SoftStairsQuantizer:
         ``(code - zero_point) / scale_stored`` is the single exact inverse
         map for training, evaluation, and deployment alike.
         """
-        if (self._moving_average and base_name is not None
-            and base_name in self._running_min):
-            p = self._calc.compute_from_min_max(
-                self._running_min[base_name],
-                self._running_max[base_name],
+        if (self._moving_average and base_name is not None and base_name in self._running_min):
+            p = self._calc.compute(
+                min_val=self._running_min[base_name],
+                max_val=self._running_max[base_name],
                 n_bits=self.config.n_bits,
                 symmetric=self.config.symmetric,
             )
@@ -274,7 +281,10 @@ class SoftStairsQuantizer:
                 symmetric=self.config.symmetric,
             )
             scale, zero_point = p.scale, p.zero_point
-        return scale * self._ws, zero_point
+        return (
+            (scale * self._ws).to(dtype=parameter.dtype),
+            zero_point.to(dtype=parameter.dtype),
+        )
 
     def _init_quantization(self):
         """
@@ -292,7 +302,7 @@ class SoftStairsQuantizer:
                     if name_p.endswith('bias'):
                         continue
 
-                    full_name = f'{name_m}.{name_p}'
+                    full_name = f'{name_m}.{name_p}' if name_m else name_p
                     self._update_running_stats(full_name, parameter)
                     scale, zero_point = self._compute_scale(parameter, full_name)
                     q_min = self._get_q_min()
@@ -320,12 +330,12 @@ class SoftStairsQuantizer:
 
         Recalculates the affine map from the current values of the
         ``*_orig`` parameters, so the code window tracks the weights as they
-        drift during training. Called on every training step when
-        ``config.recalc_scale_each_step`` is enabled.
+        drift during training. Called on each quantizer step when moving-average
+        tracking or ``config.recalc_scale_each_step`` is enabled.
         """
         for name_p, parameter in self.model.named_parameters(recurse=True):
-            if not name_p.endswith(self._orig_suffix):
-                        continue
+            if not self.is_quantized_parameter(name_p):
+                continue
             base_name = self._base_parameter_name(name_p)
             self._update_running_stats(base_name, parameter)
             scale, zero_point = self._compute_scale(parameter, base_name)
@@ -354,6 +364,10 @@ class SoftStairsQuantizer:
         else:
             cur_min = parameter.min()
             cur_max = parameter.max()
+
+        if parameter.dtype in (torch.float16, torch.bfloat16):
+            cur_min = cur_min.float()
+            cur_max = cur_max.float()
 
         c = self._averaging_constant
         if base_name not in self._running_min:
@@ -410,26 +424,26 @@ class SoftStairsQuantizer:
         if not self._is_active:
             return
         for name_p, param in list(layer.named_parameters(recurse=False)):
-            if not name_p.endswith(self._orig_suffix):
+            full_name = f'{layer_name}.{name_p}' if layer_name else name_p
+            if not self.is_quantized_parameter(full_name):
                 continue
-            full_name = layer_name + '.' + name_p
             base_name = self._base_parameter_name(full_name)
-
-            if self._moving_average:
-                self._update_running_stats(base_name, param)
-                scale, zero_point = self._compute_scale(param, base_name)
-                self._scales[base_name] = scale
-                self._zero_points[base_name] = zero_point
 
             if self.verbose:
                 print('@@@ FIRED', full_name)
-            W_soft = self._hook_fn(
-                self.upscaled_parameter(full_name),
-                self.t,
-                self.config.normalized,
-                self.config.async_t_factor,
-                self._f,
+            saved_tensors_context = (
+                torch.autograd.graph.save_on_cpu()
+                if self.config.offload_quantizer_inputs and param.is_cuda
+                else nullcontext()
             )
+            with saved_tensors_context:
+                W_soft = self._hook_fn(
+                    self.upscaled_parameter(full_name),
+                    self.t,
+                    self.config.normalized,
+                    self.config.async_t_factor,
+                    self._f,
+                )
             if self.config.clamp_codes:
                 integer_luft = 0.5
                 W_soft = W_soft.clamp(self._q_min[base_name] - integer_luft,
@@ -447,7 +461,7 @@ class SoftStairsQuantizer:
         """
         model = model or self.model
         for name_p, param in list(model.named_parameters(recurse=True)):
-                if not name_p.endswith(self._orig_suffix):
+                if not self.is_quantized_parameter(name_p):
                     continue
                 if self.verbose:
                         print('@@@ FIRED', name_p)
@@ -462,7 +476,7 @@ class SoftStairsQuantizer:
                 W_soft = self.downscale_parameter(W_int, name_p)
 
                 name_orig = name_p[:-len(self._orig_suffix)]
-                module_path, attr_name = name_orig.rsplit('.', 1)
+                module_path, _, attr_name = name_orig.rpartition('.')
                 module = model.get_submodule(module_path)
                 setattr(module, attr_name, W_soft)
         self.deactivate_hooks()
@@ -584,7 +598,7 @@ class SoftStairsQuantizer:
         out_of_range = 0.
         total_params = 0.
         for name_p, param in list(self.model.named_parameters(recurse=True)):
-                if not name_p.endswith(self._orig_suffix):
+                if not self.is_quantized_parameter(name_p):
                     continue
 
                 W = self._hook_fn(
@@ -639,7 +653,7 @@ class SoftStairsQuantizer:
 
     def step(self, metric: Optional[float] = None) -> None:
         self.current_step += 1
-        if self.config.recalc_scale_each_step:
+        if self._moving_average or self.config.recalc_scale_each_step:
             self._recalculate_scales()
         if self.scheduler is None:
             return
@@ -727,7 +741,7 @@ class SoftStairsQuantizer:
         for name, module in self.model.named_modules():
             orig_params = []
             for name_p, param in list(module.named_parameters(recurse=False)):
-                full_name = f'{name}.{name_p}'
+                full_name = f'{name}.{name_p}' if name else name_p
                 if name_p.endswith(self._orig_suffix) and self._base_parameter_name(full_name) in self._scales:
                     orig_params.append((name_p, param, full_name))
 

@@ -216,7 +216,7 @@ class ScaledSoftStairs(SoftStairs):
         self.scale = scale
 
     def derivative(self, x: torch.Tensor) -> torch.Tensor:
-        return super().derivative(x * self.scale)
+        return super().derivative(x if self.scale == 1. else x * self.scale)
 
     def second_derivative(self, x: torch.Tensor) -> torch.Tensor:
         return self.scale * super().second_derivative(x * self.scale)
