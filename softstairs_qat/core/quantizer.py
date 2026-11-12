@@ -490,18 +490,14 @@ class SoftStairsQuantizer:
                 )
             if self.config.clamp_codes:
                 integer_luft = 0.5
-<<<<<<< Updated upstream
                 W_soft = W_soft.clamp(self._q_min[base_name] - integer_luft,
                                     self._q_max[base_name] + integer_luft)
-=======
-                W_soft = W_soft.clamp(self._q_min[base_name] - integer_luft, self._q_max[base_name] + integer_luft)
             warp = self._get_warp(layer, name_p[:-len(self._orig_suffix)])
             if warp is not None:
                 # Learnable code-lattice warp: applied after clamping and
                 # before downscaling, so training sees the warped soft codes
                 # and the gradient w.r.t. theta flows through this point.
                 W_soft = warp(W_soft)
->>>>>>> Stashed changes
             W_soft = self.downscale_parameter(W_soft, full_name)
 
             setattr(module, name_p[:-len(self._orig_suffix)], W_soft)

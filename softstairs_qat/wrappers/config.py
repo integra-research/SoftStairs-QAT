@@ -80,7 +80,7 @@ class QuantizationConfig:
     # leaving headroom near the boundary codes. The stored affine map
     # (code - zero_point) / scale remains the exact inverse for training,
     # evaluation, and deployment alike.
-    weight_scale: float = 0.9
+    weight_scale: float = 1.0
 
     # Clamp the soft staircase output to the training-forward window
     # [q_min - 0.5, q_max + 0.5] (code space) before downscaling in the
