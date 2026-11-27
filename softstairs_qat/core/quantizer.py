@@ -453,6 +453,10 @@ class SoftStairsQuantizer:
         tp = self.config.type
         if tp == 'naive':
             hook_fn = softstairs_naive
+        elif tp == 'torch':
+            hook_fn = lambda x, *_: torch.fake_quantize_per_tensor_affine(
+                x, 1.0, 0, self._get_q_min(), self._get_q_max(),
+            )
         elif tp == 'standard':
             hook_fn = SoftStairsQuantizeFunction.apply
         elif tp == 'raw_gradient':

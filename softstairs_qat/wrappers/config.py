@@ -21,7 +21,7 @@ class QuantizationConfig:
     target_modules: Optional[Tuple[Type[Any], ...]] = None
     is_lora: bool = False
 
-    type: Literal['naive', 'standard', 'shifted', 'raw_gradient'] = 'naive'
+    type: Literal['naive', 'standard', 'shifted', 'raw_gradient', 'torch'] = 'naive'
 
     t_scheduler_strategy: str = "constant"
     t_start: float = 0.2

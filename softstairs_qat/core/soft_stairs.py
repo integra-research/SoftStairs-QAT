@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -320,7 +320,7 @@ class PowerCodeWarp(nn.Module):
         """
         gamma = self.gamma
         d = s - self.center
-        signs = torch.sign(d)
-        mag = torch.pow(d.abs(), gamma)
-        shift = signs * mag - d
+        # Bound the derivative at the center when gamma < 1.
+        radius = d.abs().clamp_min(torch.finfo(d.dtype).eps)
+        shift = d * torch.expm1((gamma - 1) * radius.log())
         return (s + shift) * self.warp_scale
