@@ -5,10 +5,13 @@ from softstairs_qat import BoundaryStairs, SoftStairs
 
 
 @pytest.mark.parametrize("alpha", [0.25, 0.5])
-def test_local_temperature(alpha):
-    stairs = BoundaryStairs(t=0.8, q_min=-4, q_max=3, alpha=alpha)
-    x = torch.tensor([-5.0, -4.0, -0.5, 3.0, 4.0])
-    expected = torch.tensor([0.8 * alpha, 0.8 * alpha, 0.8, 0.8 * alpha, 0.8 * alpha])
+@pytest.mark.parametrize(("distance_power", "halfway_profile"), [(1, 0.5), (2, 0.25)])
+def test_local_temperature(alpha, distance_power, halfway_profile):
+    stairs = BoundaryStairs(t=0.8, q_min=-4, q_max=3, alpha=alpha, distance_power=distance_power)
+    x = torch.tensor([-5.0, -4.0, -2.25, -0.5, 1.25, 3.0, 4.0])
+    edge = 0.8 * alpha
+    halfway = 0.8 * (1 - (1 - alpha) * halfway_profile)
+    expected = torch.tensor([edge, edge, halfway, 0.8, halfway, edge, edge])
     torch.testing.assert_close(stairs.local_temperature(x), expected)
 
 
@@ -29,9 +32,10 @@ def test_boundary_peaks_are_narrower():
     assert shoulders[2] < shoulders[1]
 
 
-def test_forward_holds_local_temperature_fixed_in_autograd():
+@pytest.mark.parametrize("distance_power", [1, 2])
+def test_forward_holds_local_temperature_fixed_in_autograd(distance_power):
     x = torch.tensor([-3.375, -0.625, 2.625], dtype=torch.float64, requires_grad=True)
-    stairs = BoundaryStairs(t=0.4, q_min=-4, q_max=3, alpha=0.25)
+    stairs = BoundaryStairs(t=0.4, q_min=-4, q_max=3, alpha=0.25, distance_power=distance_power)
     stairs.forward(x).sum().backward()
     t = stairs.local_temperature(x.detach())
     torch.testing.assert_close(x.grad, stairs.derivative(x.detach()) * (2 - t) / t)

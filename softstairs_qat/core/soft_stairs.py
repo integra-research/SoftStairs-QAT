@@ -113,28 +113,32 @@ class SoftStairs:
 class BoundaryStairs:
     """SoftStairs with colder temperatures toward the ends of the code range.
 
-    The range determines the temperature profile. Forward operates on code
-    coordinates. Derivative returns the normalized backward surrogate with
-    the local temperature held fixed.
+    The temperature falls from t to alpha * t with normalized distance from
+    the code-range midpoint, raised to distance_power (1 or 2).
+    Derivative returns the normalized backward surrogate with the local
+    temperature held fixed.
     """
 
-    def __init__(self, t: float, q_min: int, q_max: int, alpha: float) -> None:
+    def __init__(self, t: float, q_min: int, q_max: int, alpha: float, *, distance_power: int = 1) -> None:
         if not 0 <= t <= 1:
             raise ValueError("t must be in [0, 1]")
         if q_min >= q_max:
             raise ValueError("q_min must be smaller than q_max")
         if not 0 < alpha <= 1:
             raise ValueError("alpha must be in (0, 1]")
+        if distance_power not in (1, 2):
+            raise ValueError("distance_power must be 1 (linear) or 2 (quadratic)")
         self.t = t
         self.q_min = q_min
         self.q_max = q_max
         self.alpha = alpha
+        self.distance_power = distance_power
 
     def local_temperature(self, x: torch.Tensor) -> torch.Tensor:
         midpoint = (self.q_min + self.q_max) / 2
         half_range = (self.q_max - self.q_min) / 2
         radius = ((x - midpoint).abs() / half_range).clamp(max=1)
-        return self.t * (1 - (1 - self.alpha) * radius)
+        return self.t * (1 - (1 - self.alpha) * radius.pow(self.distance_power))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Evaluate the staircase, using its pointwise limit at t=0."""
