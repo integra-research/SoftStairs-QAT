@@ -1,6 +1,6 @@
 from softstairs_qat.core.quantization_params import QuantizationParams
 from softstairs_qat.core.quantizer import SoftStairsQuantizer
-from softstairs_qat.core.soft_stairs import SoftStairs
+from softstairs_qat.core.soft_stairs import BoundaryStairs, SoftStairs
 # from softstairs_qat.core.soft_stairs_v2 import (
 #     BoundedSoftStairs,
 #     BoundedSoftStairsQuantizeFunction,
@@ -15,6 +15,7 @@ from softstairs_qat.core.variance_controller import (
 )
 
 __all__ = [
+    "BoundaryStairs",
     "LowRankAdapterState",
     "QuantizationParams",
     "QuantizationParamsCalculator",
