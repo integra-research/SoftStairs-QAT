@@ -14,6 +14,12 @@ def softstairs_naive(x, t, normalized=False, async_t_factor=1., frequency=1.):
         )
 
 
+def _soft_stairs_derivative(x, t, normalized):
+    denominator = t * t + 4 * (1 - t) * torch.square(torch.cos(math.pi * x))
+    numerator = t * t if normalized else (2 - t) * t
+    return numerator / denominator
+
+
 class SoftStairs:
     """Differentiable approximation of a quantization staircase.
 
@@ -67,13 +73,7 @@ class SoftStairs:
         t = self.t * self.async_t_factor
         t = min(t, 1)
 
-        den = (t * t + 4 * (1 - t) * torch.square(torch.cos(math.pi * x)))
-        if self.normalized:
-            nom = t * t
-        else:
-            nom = (2 - t) * t 
-        deriv = nom / den
-        return deriv
+        return _soft_stairs_derivative(x, t, self.normalized)
     
     def second_derivative(self, x: torch.Tensor) -> torch.Tensor:
         """Compute the derivative of the SoftStairs backward derivative.
@@ -108,6 +108,51 @@ class SoftStairs:
             prop = 1 - torch.acos(((self.t ** 2) * (2 + self.t) / threshold / self.t - 1 - (1 - self.t) ** 2) / 2 / (1 - self.t)) / math.pi 
         return prop
             
+
+
+class BoundaryStairs:
+    """SoftStairs with colder temperatures toward the ends of the code range.
+
+    The temperature falls from t to alpha * t with normalized distance from
+    the code-range midpoint, raised to distance_power (1 or 2).
+    Derivative returns the normalized backward surrogate with the local
+    temperature held fixed.
+    """
+
+    def __init__(self, t: float, q_min: int, q_max: int, alpha: float, *, distance_power: int = 1) -> None:
+        if not 0 <= t <= 1:
+            raise ValueError("t must be in [0, 1]")
+        if q_min >= q_max:
+            raise ValueError("q_min must be smaller than q_max")
+        if not 0 < alpha <= 1:
+            raise ValueError("alpha must be in (0, 1]")
+        if distance_power not in (1, 2):
+            raise ValueError("distance_power must be 1 (linear) or 2 (quadratic)")
+        self.t = t
+        self.q_min = q_min
+        self.q_max = q_max
+        self.alpha = alpha
+        self.distance_power = distance_power
+
+    def local_temperature(self, x: torch.Tensor) -> torch.Tensor:
+        midpoint = (self.q_min + self.q_max) / 2
+        half_range = (self.q_max - self.q_min) / 2
+        radius = ((x - midpoint).abs() / half_range).clamp(max=1)
+        return self.t * (1 - (1 - self.alpha) * radius.pow(self.distance_power))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Evaluate the staircase, using its pointwise limit at t=0."""
+        if self.t == 0:
+            lower = x.floor()
+            fraction = x - lower
+            return torch.where(fraction == 0.5, x, lower + (fraction > 0.5))
+        return softstairs_naive(x, self.local_temperature(x.detach()))
+
+    def derivative(self, x: torch.Tensor) -> torch.Tensor:
+        """Evaluate the normalized backward surrogate, including its limit."""
+        if self.t == 0:
+            return (x - x.floor() == 0.5).to(x.dtype)
+        return _soft_stairs_derivative(x, self.local_temperature(x), normalized=True)
 
 
 class SoftStairsShifted(SoftStairs):
