@@ -1,7 +1,8 @@
 """Animate signed 3-bit BoundaryStairs and its normalized backward surrogate.
 
 Run with `PYTHONPATH=. python examples/boundary_stairs_gif.py` from the repository root.
-Matplotlib and Pillow render the GIF to docs/boundary_stairs.gif.
+Matplotlib and Pillow render docs/boundary_stairs.gif and
+docs/boundary_stairs_quadratic.gif.
 """
 
 from pathlib import Path
@@ -15,7 +16,7 @@ from softstairs_qat import BoundaryStairs
 
 
 @torch.no_grad()
-def main():
+def render_schedule(power: int, schedule_label: str, path: Path):
     nbits = 3
     q_min = -(2 ** (nbits - 1))
     q_max = -q_min - 1
@@ -29,7 +30,8 @@ def main():
     fig.subplots_adjust(left=0.095, right=0.975, bottom=0.11, top=0.77, wspace=0.11, hspace=0.14)
     fig.suptitle("BoundaryStairs", x=0.095, y=0.965, ha="left", fontsize=20, fontweight="bold")
     fig.text(0.095, 0.873, "Signed 3-bit codes  [−4, 3]", color="#475569")
-    temperature_label = fig.text(0.975, 0.925, "", ha="right", fontsize=13, fontweight="bold")
+    temperature_label = fig.text(0.975, 0.925, "", ha="right", fontsize=12, fontweight="bold")
+    fig.text(0.975, 0.873, schedule_label, ha="right", color="#475569")
     axes[0, 0].set_ylabel("BoundaryStairs(x)")
     axes[1, 0].set_ylabel("Normalized backward\nderivative")
     fig.supxlabel("Weight in code coordinates", y=0.025)
@@ -54,10 +56,13 @@ def main():
         curves.append((alpha, forward, backward, spikes))
 
     frames = []
-    for step in range(51):
-        temperature = (50 - step) / 50
-        is_limit = temperature == 0
-        temperature_label.set_text(f"T = {temperature:.2f}" + ("  (limit)" if is_limit else ""))
+    last_step = 50
+    for step in range(last_step + 1):
+        progress = step / last_step
+        temperature = (1 - progress) ** power
+        is_limit = step == last_step
+        limit_label = "  (limit)" if is_limit else ""
+        temperature_label.set_text(f"p = {progress:.0%}    T = {temperature:.4f}{limit_label}")
         for alpha, forward, backward, spikes in curves:
             stairs = BoundaryStairs(temperature, q_min, q_max, alpha)
             forward.set_ydata(stairs.forward(x))
@@ -68,8 +73,14 @@ def main():
         frame = Image.frombuffer("RGBA", fig.canvas.get_width_height(), fig.canvas.buffer_rgba())
         frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE))
 
-    path = Path(__file__).resolve().parents[1] / "docs" / "boundary_stairs.gif"
-    frames[0].save(path, save_all=True, append_images=frames[1:], loop=0, duration=[650] + [75] * 49 + [1200])
+    durations = [650] + [70] * (last_step - 1) + [1200]
+    frames[0].save(path, save_all=True, append_images=frames[1:], loop=0, duration=durations)
+
+
+def main():
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    render_schedule(1, "Linear cooling   ·   T = 1 − p", docs / "boundary_stairs.gif")
+    render_schedule(2, "Quadratic cooling   ·   T = (1 − p)²", docs / "boundary_stairs_quadratic.gif")
 
 
 if __name__ == "__main__":
