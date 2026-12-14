@@ -1,0 +1,17 @@
+{
+  "float_hard": {
+    "correct": 23040,
+    "count": 30300,
+    "ce": 1.119043231010437
+  },
+  "softstairs_soft": {
+    "correct": 18860,
+    "count": 30300,
+    "ce": 1.491700530052185
+  },
+  "softstairs_hard": {
+    "correct": 683,
+    "count": 30300,
+    "ce": 28.517993927001953
+  }
+}
