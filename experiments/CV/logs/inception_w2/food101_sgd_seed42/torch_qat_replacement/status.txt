@@ -1,0 +1,1 @@
+The authorized seed-42 replacement received SIGTERM (launcher exit 143) after 18 completed epochs. No final or resumable checkpoint was written.
