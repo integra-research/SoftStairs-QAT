@@ -1,0 +1,16 @@
+quantization:
+  enabled: true
+  backend: torch
+  n_bits: 2
+  averaging_constant: 0.01
+dataset: food101
+seed: 42
+epochs: 30
+batch_size: 64
+workers: 4
+optimizer: sgd
+lr: 0.01
+weight_decay: 0.0
+aux_loss_weight: 0.4
+quantizer_step: optimizer
+save_soft_state: true

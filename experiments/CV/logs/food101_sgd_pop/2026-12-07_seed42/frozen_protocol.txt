@@ -1,0 +1,29 @@
+# Food101 SGD proof of problem
+
+**Protocol frozen before training · 7 December 2026**
+
+## Question and prediction
+
+Does momentum-free SGD narrow the hard validation accuracy gap between SoftStairs W2 and Torch W2 on DeiT-S/16, while the floating-weight model still learns under the same SGD recipe? The proposed mechanism is that SoftStairs changes which weights contribute gradients as the derivative varies across each cell and over training. AdamW accumulates first and second moments of those **latent-weight gradients**. Persistent moments can affect the update after the gate changes. Plain SGD removes both optimizer moment buffers. Torch's separate EMA observer continues updating the extrema of the detached, pre-quantization weights on training forwards. The existing SoftStairs arm uses fixed ranges, and the optional SoftStairs range observer, when enabled, also reads latent weights. This study keeps that option disabled and tests the optimizer explanation indirectly. [Prior analysis](SoftStairs_Food101_Analysis.md) · [SoftStairs range update](../../softstairs_qat/core/quantizer.py#L358)
+
+## Randomized complete block
+
+One training seed (`42`), three independently launched models, one model per arm, and no reruns. The run is the experimental unit. The block holds initialization, pretrained weights, head seed, stratified split, data shuffle and augmentation seeds, and the device constant. The same loaders, SGD recipe, loss, batch sizes, training length and evaluation examples apply across arms. The schedule comes from `experimental-design/scripts/randomization.py` with `block_randomization(3, ['float', 'torch_qat', 'softstairs'], block_size=3, seed=20261207)`. A single local RTX 5080 runs the arms sequentially in this order.
+
+| Order | Arm | Weights during training | Weights for primary evaluation |
+|---:|---|---|---|
+| 1 | Torch QAT W2 | Hard fake quantization with per-output-channel EMA min/max, coefficient 0.01, and stock backward | Hard fake quantization with observer frozen |
+| 2 | Floating control | Floating weights | Floating weights |
+| 3 | SoftStairs QAT W2 | Standard soft forward with the normalized gate, async factor 10 and the existing exponential temperature schedule from 0.4 toward 0.05 | Hard-rounded weights on its fixed grid |
+
+Both W2 arms use four codes `[-2, 1]` and the same quantized `Linear` and `Conv2d` targets. The recipe uses pretrained `deit_small_patch16_224`, 30 epochs, BF16 autocast on CUDA, microbatch 16 with accumulation 4, and zero weight decay. The proposed common SGD learning rate is **0.01**, constant, with **zero momentum**. A common untuned learning rate changes the optimizer recipe relative to AdamW at 0.0001 and is a factor in interpreting the historical comparison. The Food101 run uses 45,450 training images and 30,300 disjoint validation images from a single stratified split (`split_seed=42`). The official test partition is reserved. [Resolved recipe template](../../experiments/CV/conf/vit_food101_sgd_pop.yaml)
+
+## Outcomes and interpretation
+
+- **Primary** is epoch-30 hard validation micro top-1 and the difference `SoftStairs − Torch`, in percentage points. The floating-weight comparison is a concurrent control for whether SGD fine-tunes this backbone effectively. Secondary outcomes are epoch-30 hard validation cross-entropy, hard training top-1 and cross-entropy on the same stratified 5,050-image training subset with validation transforms, and the SoftStairs validation soft-to-hard gap. The per-epoch training cross-entropy and validation curves provide descriptive trajectory checks.
+- **Proof of problem.** A sizeable SoftStairs deficit with both concurrent controls learning shows that the deficit can persist without optimizer moment buffers. A smaller deficit than the historical same-seed AdamW gap of **−2.86 points**, with a healthy SGD floating control, is consistent with the motivation for an optimizer comparison. The historical comparison also changes the learning rate and launch context. The three SGD arms do not estimate the causal optimizer-by-method interaction or the effect of replacing the observer. If the float control strongly underperforms the historical **78.13%**, interpret a narrower gap in light of potential SGD undertraining across all arms.
+- **Replication and stopping.** The one-seed budget is descriptive, so report endpoint values, differences, and completion status. Images, batches, and epochs do not provide independent training replications. There is no across-seed confidence interval or significance claim. Use epoch 30 even if an earlier checkpoint scores higher. A failed or interrupted arm is reported with its last logged epoch and remains a single attempt.
+
+## Run record
+
+Pending. The launch manifest records the commands, code hashes, hardware, software versions, and pretrained checkpoint ID. Each arm writes its resolved Hydra configuration and epoch CSV.
