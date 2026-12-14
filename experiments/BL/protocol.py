@@ -1,4 +1,4 @@
-"""Shared CIFAR-100 protocol for EXP-LSQ and the exponential baseline."""
+"""Shared CIFAR-100 protocol for the two baselines and EXP-LSQ."""
 
 import argparse
 import hashlib
@@ -90,6 +90,10 @@ def evaluate(model, loader, device, log_batch=None):
 
 def evaluate_quantization(model, quantizer, loader, device, batch_logger):
     model.eval()
+    if getattr(quantizer, "weight_fake_quant_only", False):
+        quantizer.observe(False)
+        accuracy, loss = evaluate(model, loader, device, batch_logger("fake_quant"))
+        return {"accuracy_fake_quant": accuracy, "loss_fake_quant": loss}
     quantizer.activate_hooks()
     accuracy_ss, loss_ss = evaluate(model, loader, device, batch_logger('ss'))
     quantizer.fake_quantize()
@@ -122,7 +126,7 @@ def write_json(path, value):
     pending.replace(path)
 
 
-def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False):
+def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False, baseline=False):
     parser = argparse.ArgumentParser(description=f"CIFAR-100 Inception V3 experiment: {label}")
     parser.add_argument("--data-root", type=Path, default=ROOT / "data")
     parser.add_argument("--download", action="store_true", help="Download CIFAR-100 if missing")
@@ -141,9 +145,14 @@ def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False):
     parser.add_argument("--t-end", type=float, default=0.05)
     parser.add_argument("--t-tau", type=float, default=8.0)
     parser.add_argument("--smoke", action="store_true", help="One epoch on synthetic data without pretrained weights")
+    if baseline:
+        parser.add_argument("--mode", choices=("softstairs", "torch-qat"), default="softstairs")
     if supports_theta_l1:
         parser.add_argument("--theta-l1", type=float, default=0.0, help="Weight of mean absolute theta")
     args = parser.parse_args()
+    args.mode = getattr(args, "mode", "softstairs")
+    if args.mode == "torch-qat":
+        label = "torch-qat"
     args.theta_l1 = getattr(args, "theta_l1", 0.0)
     if not math.isfinite(args.theta_l1) or args.theta_l1 < 0:
         parser.error("--theta-l1 must be finite and nonnegative")
@@ -166,7 +175,7 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
     artifact = entrypoint.resolve().parent / "artifacts" / run_id
     artifact.mkdir(parents=True)
     metadata = dict(vars(args), bits=bits, data_root=str(args.data_root.resolve()), status="running",
-                    hypothesis="EXP-LSQ", run_id=run_id, variant=label,
+                    hypothesis="EXP-LSQ" if entrypoint.parent.name == "EXP-LSQ" else None, run_id=run_id, variant=label,
                     data="FakeData" if args.smoke else "CIFAR-100 torchvision standard splits",
                     pretrained=None if args.smoke else "IMAGENET1K_V1",
                     epochs=1 if args.smoke else args.epochs,
@@ -177,9 +186,8 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in (Path(__file__).resolve(), entrypoint.resolve())
     }
-    metadata["sources"]["softstairs_qat/core/quantizer.py"] = hashlib.sha256(
-        (ROOT / "softstairs_qat/core/quantizer.py").read_bytes()
-    ).hexdigest()
+    source = "experiments/BL/torch_qat.py" if args.mode == "torch-qat" else "softstairs_qat/core/quantizer.py"
+    metadata["sources"][source] = hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
     write_json(artifact / "run.json", metadata)
     try:
         if args.smoke:
@@ -193,17 +201,26 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         train, val, test, val_indices = make_loaders(args)
         write_json(artifact / "split.json", {"validation_indices": val_indices})
         model = make_model(pretrained=not args.smoke).to(device)
-        excluded = {name for name, module in model.named_modules()
-                    if not isinstance(module, (nn.Conv2d, nn.Linear))}
-        config = QuantizationConfig(
-            type="naive", n_bits=bits, symmetric=True, t_scheduler_strategy="exp",
-            per_row=True, code_warp=False, moving_average=True,
-            t_start=args.t_start, t_end=args.t_end, t_tau=args.t_tau,
-            n_steps=metadata["epochs"] * len(train),
-        )
-        metadata["quantizer"] = vars(config)
-        write_json(artifact / "run.json", metadata)
-        quantizer = quantizer_class(model, config, excluded_modules=excluded)
+        if args.mode == "torch-qat":
+            from experiments.BL.torch_qat import TorchWeightQAT
+
+            quantizer = TorchWeightQAT(model, bits)
+            metadata["quantizer"] = dict(type="torch_weight_fake_quant", n_bits=bits,
+                                         per_channel=True, quant_min=quantizer.qmin,
+                                         quant_max=quantizer.qmax)
+            write_json(artifact / "run.json", metadata)
+        else:
+            excluded = {name for name, module in model.named_modules()
+                        if not isinstance(module, (nn.Conv2d, nn.Linear))}
+            config = QuantizationConfig(
+                type="naive", n_bits=bits, symmetric=True, t_scheduler_strategy="exp",
+                per_row=True, code_warp=False, moving_average=True,
+                t_start=args.t_start, t_end=args.t_end, t_tau=args.t_tau,
+                n_steps=metadata["epochs"] * len(train),
+            )
+            metadata["quantizer"] = vars(config)
+            write_json(artifact / "run.json", metadata)
+            quantizer = quantizer_class(model, config, excluded_modules=excluded)
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
         if hasattr(quantizer, "theta_statistics"):
             metadata["temperature_granularity"] = "per_weight"
@@ -213,7 +230,10 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         theta_count = sum(theta.numel() for theta in theta_parameters)
         batch_log = artifact / "batch_metrics.jsonl"
         for epoch in range(1, metadata["epochs"] + 1):
-            quantizer.activate_hooks()
+            if args.mode == "torch-qat":
+                quantizer.observe(True)
+            else:
+                quantizer.activate_hooks()
             model.train()
             loss_sum, count, correct = 0.0, 0, 0
             task_loss_sum = theta_l1_sum = 0.0
@@ -248,9 +268,10 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                     loss_components = dict(task_loss=task, theta_l1_loss=raw_l1,
                                            theta_l1_penalty=args.theta_l1 * raw_l1)
                 append_metric(batch_log, dict(
-                    split="train", mode="ss", epoch=epoch, step=quantizer.current_step,
+                    split="train", mode="fake_quant" if args.mode == "torch-qat" else "ss",
+                    epoch=epoch, step=quantizer.current_step,
                     batch=batch, loss=batch_loss, accuracy=batch_accuracy, **loss_components,
-                    scheduled_temperature=quantizer.get_current_t(),
+                    **({"scheduled_temperature": quantizer.get_current_t()} if args.mode == "softstairs" else {}),
                 ))
                 loss_sum += batch_loss * len(labels)
                 count += len(labels)
@@ -262,14 +283,17 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                 "epoch": epoch, "train_loss": loss_sum / count,
                 "train_accuracy": 100 * correct / count,
                 "validation_accuracy": validation["accuracy_fake_quant"],
-                "accuracy_ss": validation["accuracy_ss"],
                 "accuracy_fake_quant": validation["accuracy_fake_quant"],
-                "validation_loss_ss": validation["loss_ss"],
                 "validation_loss_fake_quant": validation["loss_fake_quant"],
-                **quantizer.estimate_quantization_errors(),
-                "scheduled_temperature": quantizer.get_current_t(),
-                "effective_temperature": float(torch.as_tensor(quantizer.t).detach()),
             }
+            if args.mode == "softstairs":
+                record.update({
+                    "accuracy_ss": validation["accuracy_ss"],
+                    "validation_loss_ss": validation["loss_ss"],
+                    **quantizer.estimate_quantization_errors(),
+                    "scheduled_temperature": quantizer.get_current_t(),
+                    "effective_temperature": float(torch.as_tensor(quantizer.t).detach()),
+                })
             if theta_count:
                 record.update(train_task_loss=task_loss_sum / count,
                               train_theta_l1_loss=theta_l1_sum / count,
@@ -286,7 +310,7 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         )
         write_json(artifact / "test.json", {
             "top1_accuracy_percent": test_metrics["accuracy_fake_quant"],
-            "accuracy_ss": test_metrics["accuracy_ss"],
+            **({"accuracy_ss": test_metrics["accuracy_ss"]} if args.mode == "softstairs" else {}),
             "accuracy_fake_quant": test_metrics["accuracy_fake_quant"],
         })
         metadata["status"] = "completed"

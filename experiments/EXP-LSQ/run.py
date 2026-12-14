@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import torch
 from torch import nn
 
-from protocol import run
+from experiments.BL.protocol import run
 from softstairs_qat import SoftStairsQuantizer
 
 

@@ -10,7 +10,7 @@ EXPERIMENT = Path(__file__).resolve().parent
 sys.path.insert(0, str(EXPERIMENT))
 sys.path.insert(0, str(EXPERIMENT.parents[1]))
 
-from protocol import mean_absolute_theta
+from experiments.BL.protocol import mean_absolute_theta
 from run import LearnedTemperatureQuantizer
 from softstairs_qat import QuantizationConfig, SoftStairsQuantizer
 

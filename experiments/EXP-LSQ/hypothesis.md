@@ -104,4 +104,4 @@ $$
 - Температуру задаёт штатный планировщик SoftStairs со стратегией `exp`, $t_{\mathrm{start}}=0.5$, $t_{\mathrm{end}}=0.05$, $\tau=8$. Выход планировщика напрямую передаётся в SoftStairs.
 - Квантуются веса Conv2d и Linear. Фиксированная сетка разрядности — `n_bits = [2, 4]`. В каждом запуске `per_row=True`, `code_warp=False`, `moving_average=True`.
 - Настройки обучения по умолчанию — AdamW, learning rate $10^{-3}$, 15 эпох и батч 64. Top-1 accuracy измеряется после `fake_quantize()` на штатной тестовой части CIFAR-100 в процентах.
-- [Каталог бейзлайна](../BL-LSQ-EXP/) и [точка запуска](../BL-LSQ-EXP/run.py). Скрипт выполняет обе разрядности по умолчанию и записывает top-1 accuracy в `artifacts/<run_id>/test.json`.
+- [Каталог бейзлайна](../BL/) и [точка запуска](../BL/run.py). Скрипт выполняет обе разрядности по умолчанию и записывает top-1 accuracy в `artifacts/<run_id>/test.json`.
