@@ -1,0 +1,30 @@
+quantization:
+  enabled: true
+  forward: soft
+  n_bits: 2
+  type: standard
+  per_row: true
+  symmetric: false
+  normalized: true
+  async_t_factor: 10
+  t_scheduler_strategy: exp
+  t_start: 0.4
+  t_end: 0.05
+  early_power: 0.95
+  min_majorant: 0.0
+  clamp_codes: true
+  moving_average: false
+  learnable_step: false
+  averaging_constant: 0.01
+  zero_point_mode: fractional
+dataset: food101
+seed: 42
+epochs: 30
+batch_size: 64
+workers: 4
+optimizer: sgd
+lr: 0.01
+weight_decay: 0.0
+aux_loss_weight: 0.4
+quantizer_step: optimizer
+save_soft_state: true
