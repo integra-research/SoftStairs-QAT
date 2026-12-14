@@ -1,1 +1,0 @@
-Interrupted by SIGTERM (launcher exit 143) after 10 completed epochs. No epoch-30 checkpoint.
