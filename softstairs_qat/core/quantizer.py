@@ -468,6 +468,11 @@ class SoftStairsQuantizer:
         self._hook_fn = hook_fn
         
 
+    def _apply_rounding(self, parameter_name, codes, t, frequency):
+        return self._hook_fn(
+            codes, t, self.config.normalized, self.config.async_t_factor, frequency,
+        )
+
     def hook(self, module, inputs, layer, layer_name):
         if not self._is_active:
             return
@@ -485,13 +490,7 @@ class SoftStairsQuantizer:
                 else nullcontext()
             )
             with saved_tensors_context:
-                W_soft = self._hook_fn(
-                    self.upscaled_parameter(full_name),
-                    self.t,
-                    self.config.normalized,
-                    self.config.async_t_factor,
-                    self._f,
-                )
+                W_soft = self._apply_rounding(full_name, self.upscaled_parameter(full_name), self.t, self._f)
             if self.config.clamp_codes:
                 integer_luft = 0.5
                 W_soft = W_soft.clamp(self._q_min[base_name] - integer_luft,
@@ -520,13 +519,10 @@ class SoftStairsQuantizer:
                 if self.verbose:
                         print('@@@ FIRED', name_p)
                 
-                W_int = self._hook_fn(
-                        self.upscaled_parameter(name_p),
-                        self.t,
-                        self.config.normalized,
-                        self.config.async_t_factor,
-                        self._f,
-                ).clamp(self._q_min[self._base_parameter_name(name_p)], self._q_max[self._base_parameter_name(name_p)]).round()
+                base_name = self._base_parameter_name(name_p)
+                W_int = self._apply_rounding(
+                    name_p, self.upscaled_parameter(name_p), self.t, self._f,
+                ).clamp(self._q_min[base_name], self._q_max[base_name]).round()
 
                 name_orig = name_p[:-len(self._orig_suffix)]
                 module_path, _, attr_name = name_orig.rpartition('.')
@@ -663,13 +659,7 @@ class SoftStairsQuantizer:
                 if not self.is_quantized_parameter(name_p):
                     continue
 
-                W = self._hook_fn(
-                    self.upscaled_parameter(name_p),
-                    self.t,
-                    self.config.normalized,
-                    self.config.async_t_factor,
-                    self._f,
-                )
+                W = self._apply_rounding(name_p, self.upscaled_parameter(name_p), self.t, self._f)
                 base_name = self._base_parameter_name(name_p)
                 q_min = self._q_min[base_name]
                 q_max = self._q_max[base_name]
@@ -826,13 +816,7 @@ class SoftStairsQuantizer:
                 base_name = self._base_parameter_name(full_name)
                 orig_name = name_p[:-5]
 
-                W_code = self._hook_fn(
-                    self.upscaled_parameter(full_name, values=param),
-                    final_t,
-                    self.config.normalized,
-                    self.config.async_t_factor,
-                    final_f,
-                )
+                W_code = self._apply_rounding(full_name, self.upscaled_parameter(full_name, values=param), final_t, final_f)
 
                 if is_lora and hasattr(module, 'lora_A') and hasattr(module, 'lora_B'):
                     adapter_name = getattr(self, '_adapter_name', 'default')
