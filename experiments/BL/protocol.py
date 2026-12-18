@@ -1,4 +1,4 @@
-"""Shared CIFAR-100 protocol for the two baselines and EXP-LSQ."""
+"""Shared image classification protocol for baselines and QAT experiments."""
 
 import argparse
 import hashlib
@@ -22,6 +22,25 @@ from softstairs_qat import QuantizationConfig
 ROOT = Path(__file__).resolve().parents[2]
 
 
+DEIT_MODEL = "deit_small_patch16_224.fb_in1k"
+DEIT_WEIGHTS = "deit_small_patch16_224-cd65a155.pth"
+DEIT_SHA256 = "cd65a15597004d0ce19d7a9daef969903972db5b398e3a5febcd3c4df1d8f59f"
+
+
+def make_deit(data_root, pretrained):
+    import timm
+
+    model = timm.create_model(DEIT_MODEL, pretrained=False)
+    if pretrained:
+        path = data_root / DEIT_WEIGHTS
+        if hashlib.sha256(path.read_bytes()).hexdigest() != DEIT_SHA256:
+            raise ValueError(f"Invalid DeiT checkpoint: {path}")
+        state = torch.load(path, map_location="cpu", weights_only=True)
+        model.load_state_dict(state["model"])
+    model.reset_classifier(101)
+    return model
+
+
 def make_model(pretrained):
     weights = models.Inception_V3_Weights.IMAGENET1K_V1 if pretrained else None
     model = models.inception_v3(weights=weights, aux_logits=True, init_weights=False)
@@ -32,43 +51,57 @@ def make_model(pretrained):
 
 def make_loaders(args):
     normalize = transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    food = getattr(args, "deit_food101", False)
+    size = 224 if food else 299
     train_transform = transforms.Compose([
-        transforms.Resize((299, 299)), transforms.RandomHorizontalFlip(),
+        transforms.Resize((size, size)), transforms.RandomHorizontalFlip(),
         transforms.ToTensor(), normalize,
     ])
     eval_transform = models.Inception_V3_Weights.IMAGENET1K_V1.transforms(
-        crop_size=299, resize_size=299,
+        crop_size=size, resize_size=size,
     )
     if args.smoke:
         training, validation, test = [
             datasets.FakeData(
-                size=2, image_size=(3, 32, 32), num_classes=100,
+                size=2, image_size=(3, 32, 32), num_classes=101 if food else 100,
                 transform=transform, random_offset=offset,
             )
             for offset, transform in enumerate((train_transform, eval_transform, eval_transform))
         ]
         val_indices = []
     else:
-        source = datasets.CIFAR100(args.data_root, download=args.download, transform=train_transform)
-        targets = torch.tensor(source.targets)
+        dataset = datasets.Food101 if food else datasets.CIFAR100
+        source = dataset(args.data_root, download=args.download, transform=train_transform)
+        targets = torch.tensor(source._labels if food else source.targets)
         generator = torch.Generator().manual_seed(args.split_seed)
         train_indices, val_indices = [], []
-        for label in range(100):
+        for label in range(len(source.classes)):
             indices = (targets == label).nonzero(as_tuple=True)[0]
             indices = indices[torch.randperm(len(indices), generator=generator)].tolist()
             val_indices.extend(indices[:50])
             train_indices.extend(indices[50:])
-        validation_source = datasets.CIFAR100(args.data_root, transform=eval_transform)
+        validation_source = dataset(args.data_root, transform=eval_transform)
         training = Subset(source, train_indices)
         validation = Subset(validation_source, val_indices)
-        test = datasets.CIFAR100(args.data_root, train=False, transform=eval_transform)
+        test_split = {"split": "test"} if food else {"train": False}
+        test = dataset(args.data_root, transform=eval_transform, **test_split)
     batch_size = 2 if args.smoke else args.batch_size
+    train_eval = None
+    if args.sgd:
+        if args.smoke:
+            sample = datasets.FakeData(size=2, image_size=(3, 32, 32),
+                                       num_classes=101 if food else 100, transform=eval_transform)
+        else:
+            rng = random.Random(args.split_seed)
+            sample = Subset(validation_source, rng.sample(train_indices, min(5050, len(train_indices))))
+        train_eval = DataLoader(sample, batch_size=batch_size, num_workers=args.workers,
+                                generator=torch.Generator().manual_seed(args.split_seed))
     return (
         DataLoader(training, batch_size=batch_size, shuffle=True, drop_last=True,
                    num_workers=args.workers, generator=torch.Generator().manual_seed(args.seed)),
         DataLoader(validation, batch_size=batch_size, num_workers=args.workers),
         DataLoader(test, batch_size=batch_size, num_workers=args.workers),
-        val_indices,
+        val_indices, train_eval,
     )
 
 
@@ -127,13 +160,19 @@ def write_json(path, value):
 
 
 def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False, baseline=False):
-    parser = argparse.ArgumentParser(description=f"CIFAR-100 Inception V3 experiment: {label}")
+    parser = argparse.ArgumentParser(description=f"Image classification experiment: {label}")
+    parser.add_argument("--deit-food101", action="store_true",
+                        help="Use DeiT-S/16 and Food-101 with ImageNet weights in data-root")
     parser.add_argument("--data-root", type=Path, default=ROOT / "data")
-    parser.add_argument("--download", action="store_true", help="Download CIFAR-100 if missing")
+    parser.add_argument("--download", action="store_true", help="Download the selected dataset if missing")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--workers", type=int, default=0)
+    parser.add_argument("--normalized-asymmetric", action="store_true",
+                        help="Use normalized backward and asymmetric naive quantization")
+    parser.add_argument("--sgd", action="store_true",
+                        help="Use SGD without momentum or weight decay and log train-set evaluation")
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument(
         "--bits", type=int, choices=(2, 4), nargs="+", default=(2, 4),
@@ -151,6 +190,12 @@ def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False, baseline
         parser.add_argument("--theta-l1", type=float, default=0.0, help="Weight of mean absolute theta")
     args = parser.parse_args()
     args.mode = getattr(args, "mode", "softstairs")
+    if args.normalized_asymmetric:
+        if args.mode != "softstairs":
+            parser.error("--normalized-asymmetric requires SoftStairs")
+        label = "normalized-asymmetric-" + label
+    if args.sgd:
+        label = "sgd-" + label
     if args.mode == "torch-qat":
         label = "torch-qat"
     args.theta_l1 = getattr(args, "theta_l1", 0.0)
@@ -170,6 +215,9 @@ def mean_absolute_theta(parameters, count):
 
 
 def run_one(quantizer_class, entrypoint, label, args, bits):
+    food = getattr(args, "deit_food101", False)
+    if food:
+        label = f"deit-s16-food101-{label}"
     regularization = f"-l1-{args.theta_l1:g}" if args.theta_l1 else ""
     run_id = f"{label}{regularization}-b{bits}-seed{args.seed}-{uuid4().hex[:8]}"
     artifact = entrypoint.resolve().parent / "artifacts" / run_id
@@ -182,6 +230,10 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                     batch_size=2 if args.smoke else args.batch_size,
                     torch=str(torch.__version__), cuda=torch.version.cuda,
                     commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    if food:
+        metadata.update(model=DEIT_MODEL, data="FakeData" if args.smoke else "Food-101",
+                        pretrained=None if args.smoke else DEIT_WEIGHTS,
+                        hypothesis=entrypoint.parent.name if entrypoint.parent.name.startswith("EXP-") else None)
     metadata["sources"] = {
         str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in (Path(__file__).resolve(), entrypoint.resolve())
@@ -198,9 +250,12 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
         device = torch.device(args.device)
-        train, val, test, val_indices = make_loaders(args)
+        train, val, test, val_indices, train_eval = make_loaders(args)
         write_json(artifact / "split.json", {"validation_indices": val_indices})
-        model = make_model(pretrained=not args.smoke).to(device)
+        if food:
+            model = make_deit(args.data_root, pretrained=not args.smoke).to(device)
+        else:
+            model = make_model(pretrained=not args.smoke).to(device)
         if args.mode == "torch-qat":
             from experiments.BL.torch_qat import TorchWeightQAT
 
@@ -213,7 +268,9 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
             excluded = {name for name, module in model.named_modules()
                         if not isinstance(module, (nn.Conv2d, nn.Linear))}
             config = QuantizationConfig(
-                type="naive", n_bits=bits, symmetric=True, t_scheduler_strategy="exp",
+                type="naive", n_bits=bits, t_scheduler_strategy="exp",
+                symmetric=not args.normalized_asymmetric, normalized=args.normalized_asymmetric,
+                async_t_factor=1.0,
                 per_row=True, code_warp=False, moving_average=True,
                 t_start=args.t_start, t_end=args.t_end, t_tau=args.t_tau,
                 n_steps=metadata["epochs"] * len(train),
@@ -221,7 +278,13 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
             metadata["quantizer"] = vars(config)
             write_json(artifact / "run.json", metadata)
             quantizer = quantizer_class(model, config, excluded_modules=excluded)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+        if args.sgd:
+            optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0, weight_decay=0)
+            metadata.update(optimizer="sgd", momentum=0, weight_decay=0,
+                            train_eval_size=len(train_eval.dataset))
+            write_json(artifact / "run.json", metadata)
+        else:
+            optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
         if hasattr(quantizer, "theta_statistics"):
             metadata["temperature_granularity"] = "per_weight"
             write_json(artifact / "run.json", metadata)
@@ -241,7 +304,10 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                 labels = labels.to(device)
                 optimizer.zero_grad(set_to_none=True)
                 output = model(images.to(device))
-                task_loss = F.cross_entropy(output.logits, labels) + 0.4 * F.cross_entropy(output.aux_logits, labels)
+                logits = output if food else output.logits
+                task_loss = F.cross_entropy(logits, labels)
+                if not food:
+                    task_loss = task_loss + 0.4 * F.cross_entropy(output.aux_logits, labels)
                 loss = task_loss
                 if theta_count:
                     with torch.set_grad_enabled(args.theta_l1 > 0):
@@ -256,7 +322,7 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                 optimizer.step()
                 quantizer.step()
                 batch_loss = loss.detach().item()
-                batch_correct = (output.logits.detach().argmax(dim=1) == labels).sum().item()
+                batch_correct = (logits.detach().argmax(dim=1) == labels).sum().item()
                 batch_accuracy = 100 * batch_correct / len(labels)
                 correct += batch_correct
                 loss_components = {}
@@ -275,11 +341,19 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                 ))
                 loss_sum += batch_loss * len(labels)
                 count += len(labels)
+            train_metrics = {}
+            if train_eval is not None:
+                training_eval = evaluate_quantization(
+                    model, quantizer, train_eval, device,
+                    evaluation_logger(batch_log, "train_eval", epoch, quantizer.current_step),
+                )
+                train_metrics = {f"train_eval_{key}": value for key, value in training_eval.items()}
             validation = evaluate_quantization(
                 model, quantizer, val, device,
                 evaluation_logger(batch_log, "validation", epoch, quantizer.current_step),
             )
             record = {
+                **train_metrics,
                 "epoch": epoch, "train_loss": loss_sum / count,
                 "train_accuracy": 100 * correct / count,
                 "validation_accuracy": validation["accuracy_fake_quant"],
