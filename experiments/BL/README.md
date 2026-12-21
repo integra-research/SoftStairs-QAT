@@ -13,7 +13,7 @@ config.json (параметры метода), method.py, run.py и artifacts/ (
 Из корня /workspace/SoftStairs-QAT в контейнере softstairs-qat проверьте план перед запуском.
 
     export PYTHONPATH=/workspace/data/bl/libs
-    .venv/bin/python -m unittest experiments.BL.test_baselines
+    .venv/bin/python -m unittest experiments.BL.test_baselines tests.test_qar
     .venv/bin/python experiments/BL/qar/run.py --plan
     .venv/bin/python experiments/BL/torchqat/run.py --smoke
     .venv/bin/python experiments/BL/trs/run.py --device cuda
