@@ -74,6 +74,10 @@ def plans(args, only):
         for field in ("model","dataset","split","metric","direction","epochs","seeds","bits","methods"):
             if not spec.get(field):
                 raise ValueError(field)
+    if getattr(args, "pilot", False):
+        if args.smoke or only != "qar" or spec["id"] != "EXP-QAR" or spec["steps"] != 8000:
+            raise ValueError("--pilot requires the 8000-step QAR hypothesis")
+        spec = dict(spec, id="EXP-QAR-pilot", steps=500, schedule_steps=8000, seeds=[0])
     if any(len(spec[key]) != len(set(spec[key])) for key in ("bits","seeds")):
         raise ValueError("Repeated bits or seeds")
     if spec["direction"] not in ("min","max") or spec["epochs"] < 1:
@@ -88,7 +92,7 @@ def plans(args, only):
         if set(changes)-set(cfg):
             raise ValueError(f"Unknown settings for {name}")
         cfg.update(changes)
-        if cfg["schedule"] not in ("constant","cosine","half_cosine") or cfg["lr"] <= 0:
+        if cfg["schedule"] not in ("constant","cosine","half_cosine"):
             raise ValueError("Invalid LR or schedule")
         if args.smoke and name=="resqadam":
             cfg.update(refresh=2, rank=4)
@@ -97,7 +101,12 @@ def plans(args, only):
                 continue
             if bits not in (2,4) or (name=="trs" and bits!=2):
                 raise ValueError(f"Unsupported bit width for {name}")
-            yield spec, factory, name, cfg, bits, seed
+            lr = cfg["lr"]
+            if isinstance(lr, dict):
+                lr = lr.get(str(bits))
+            if not isinstance(lr, (float, int)) or not math.isfinite(lr) or lr <= 0:
+                raise ValueError(f"Invalid LR for {name} W{bits}")
+            yield spec, factory, name, dict(cfg, lr=lr), bits, seed
 
 
 @torch.no_grad()
@@ -156,6 +165,7 @@ def execute(plan, device):
         model.to(device)
         method = Method(model,names,name,bits,cfg)
         steps = len(train)*spec["epochs"]
+        schedule_steps = spec.get("schedule_steps", steps)
         best = None
         t = 0
         with (out/"metrics.jsonl").open("w") as log:
@@ -170,7 +180,7 @@ def execute(plan, device):
                     if not torch.isfinite(loss):
                         raise FloatingPointError("Nonfinite training loss")
                     loss.backward()
-                    fraction = t/max(1,steps-1)
+                    fraction = t/max(1,schedule_steps-1)
                     decay = {"constant":1., "cosine":.5+.5*math.cos(math.pi*fraction),
                              "half_cosine":.55+.45*math.cos(math.pi*min(1.,2*fraction))}[cfg["schedule"]]
                     t += 1
@@ -216,6 +226,9 @@ def main(only=None):
     source = parser.add_mutually_exclusive_group(required=only is None)
     source.add_argument("--smoke",action="store_true")
     source.add_argument("--hypothesis",type=Path)
+    if only == "qar":
+        parser.add_argument("--pilot", action="store_true",
+                            help="First 500 steps of the 8000-step schedule, seed 0, W2 and W4")
     parser.add_argument("--device",default="cpu")
     parser.add_argument("--plan",action="store_true")
     args = parser.parse_args()

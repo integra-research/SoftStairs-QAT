@@ -44,4 +44,4 @@ class Endpoint(nn.Module):
         v = self.route_state["v"].mul_(b2).addcmul_(g, g, value=1-b2)
         u = (m / (1-b1**t)) / ((v / (1-b2**t)).sqrt() + 1e-8)
         p = probability(u, self.code, self.scale, self.limit, lr, self.gamma)
-        self.code.sub_((p.bernoulli_() * u.sign()).to(torch.int8))
+        self.code.sub_((torch.bernoulli(p) * u.sign()).to(torch.int8))
