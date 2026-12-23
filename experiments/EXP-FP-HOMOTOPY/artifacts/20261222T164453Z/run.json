@@ -1,0 +1,73 @@
+{
+  "id": "20261222T164453Z",
+  "status": "completed",
+  "python": "3.10.18 (main, Jun  4 2025, 08:56:00) [GCC 13.3.0]",
+  "torch": "2.13.0+cu130",
+  "torchvision": "0.28.0+cu130",
+  "matplotlib": "3.10.9",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "device": "cpu",
+  "threads": 2,
+  "seed": 0,
+  "repeats": 1,
+  "layers": [
+    "layer1.0.conv2",
+    "layer2.0.conv2",
+    "layer4.0.conv2"
+  ],
+  "limit": 4096,
+  "bins": 16,
+  "threshold": 0.05,
+  "temperatures": [
+    1.0,
+    0.75,
+    0.5,
+    0.25,
+    0.1,
+    0.01,
+    0.0
+  ],
+  "command": ".venv/bin/python experiments/EXP-FP-HOMOTOPY/run.py",
+  "revision": "32906486742c459b0ecb0950d57a0533097b1537",
+  "changes": "?? experiments/BL/\n?? experiments/EXP-DSQ/\n?? experiments/EXP-FP-HOMOTOPY/\n?? experiments/EXP-LSQ/",
+  "protocol_sha256": "cad471223891489a671664ca9e8e50656cbe8750b584a0aac5e497078b6063aa",
+  "pairs": [
+    [
+      "FP16",
+      "FP32"
+    ],
+    [
+      "BF16",
+      "FP32"
+    ],
+    [
+      "FP32",
+      "FP16"
+    ],
+    [
+      "BF16",
+      "FP16"
+    ],
+    [
+      "FP32",
+      "BF16"
+    ],
+    [
+      "FP16",
+      "BF16"
+    ]
+  ],
+  "h2_temperature": 0.01,
+  "normalized": false,
+  "async_t_factor": 1,
+  "weights": "ResNet18_Weights.IMAGENET1K_V1",
+  "checkpoint": "/home/user/.cache/torch/hub/checkpoints/resnet18-f37072fd.pth",
+  "sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+  "preprocessing": "ImageClassification(\n    crop_size=[224]\n    resize_size=[256]\n    mean=[0.485, 0.456, 0.406]\n    std=[0.229, 0.224, 0.225]\n    interpolation=InterpolationMode.BILINEAR\n)",
+  "h2_supported": true,
+  "max_tv": 0.00778343833368822,
+  "reached": 0,
+  "groups": 6,
+  "boundary_checks": "passed",
+  "end": "2026-12-22T16:45:07.605597+00:00"
+}

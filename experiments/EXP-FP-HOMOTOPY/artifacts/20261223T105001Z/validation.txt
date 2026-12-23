@@ -1,0 +1,22 @@
+layer1.0.conv2/FP32-FP16 20271104 1415 4.18616e-06 8.84908e-07 4.09134e-06 0.97735 0
+layer1.0.conv2/FP32-BF16 20271104 204 3.37367e-05 2.74437e-06 3.36285e-05 0.99679 0
+layer1.0.conv2/FP16-BF16 20271104 1510040 0.000224626 0.000224608 2.68607e-06 0.01196 101
+layer2.0.conv2/FP32-FP16 10135552 516 4.64626e-06 9.6827e-07 4.54535e-06 0.97828 0
+layer2.0.conv2/FP32-BF16 10135552 78 3.69736e-05 2.92137e-06 3.68584e-05 0.99688 0
+layer2.0.conv2/FP16-BF16 10135552 528863 0.000247638 0.00024762 2.95788e-06 0.01194 101
+layer4.0.conv2/FP32-FP16 2533888 69 1.79799e-06 3.92802e-07 1.75451e-06 0.97581 0
+layer4.0.conv2/FP32-BF16 2533888 4 1.47943e-05 8.26437e-07 1.47699e-05 0.99835 0
+layer4.0.conv2/FP16-BF16 2533888 60930 9.91322e-05 9.91218e-05 1.18881e-06 0.01199 101
+layer1.0.conv2/FP32-FP16 channels pooled 0.000445 n groups 64 64 median 0.003644 max 24608 0.012800715214564377 largest 60 312684 0.003349
+layer1.0.conv2/FP32-FP16 orders pooled 0.000445 n groups 29 29 median 0.039702 max 1 0.9375 largest -3 4365145 0.000727
+layer1.0.conv2/FP32-BF16 channels pooled 0.000849 n groups 64 64 median 0.00368 max 41080 0.013339824732229787 largest 60 312684 0.002449
+layer1.0.conv2/FP32-BF16 orders pooled 0.000849 n groups 29 29 median 0.032931 max 1 0.9375 largest -3 4365145 0.000692
+layer2.0.conv2/FP32-FP16 channels pooled 0.000929 n groups 128 128 median 0.008733 max 8943 0.017953986358045397 largest 46 78720 0.006479
+layer2.0.conv2/FP32-FP16 orders pooled 0.000929 n groups 25 25 median 0.038836 max 2 0.875 largest -2 1191281 0.001623
+layer2.0.conv2/FP32-BF16 channels pooled 0.00113 n groups 128 128 median 0.008606 max 8943 0.017394889857989485 largest 46 78720 0.005742
+layer2.0.conv2/FP32-BF16 orders pooled 0.00113 n groups 25 25 median 0.022642 max 2 0.875 largest -2 1191281 0.001505
+layer4.0.conv2/FP32-FP16 channels pooled 0.002477 n groups 512 512 median 0.051462 max 147 0.16241496598639454 largest 260 4634 0.014755
+layer4.0.conv2/FP32-FP16 orders pooled 0.002477 n groups 24 24 median 0.061084 max 1 0.9375 largest -3 134212 0.005245
+layer4.0.conv2/FP32-BF16 channels pooled 0.002405 n groups 512 512 median 0.050918 max 147 0.181547619047619 largest 260 4634 0.025545
+layer4.0.conv2/FP32-BF16 orders pooled 0.002405 n groups 24 24 median 0.063425 max 1 0.9375 largest -3 134212 0.003962
+All checks passed: original metrics and image list identical; nine paths/layers x 101 images, six channel/order sets; RMS decomposition, histograms, protocol hash. 7 tests passed.

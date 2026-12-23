@@ -1,0 +1,35 @@
+import torch
+import run
+
+
+def test_ties_and_symmetry():
+    for dst, step in [("FP16", 2**-10), ("BF16", 2**-7)]:
+        x = 1 + torch.tensor([0., .25, .5, 1.5], dtype=torch.float64)*step
+        u, width, hard = run.locate(x, dst)
+        assert hard.tolist() == [1, 1, 1, 1+2*step]
+        v, w, _ = run.locate(-x, dst)
+        for t in run.TEMPS[:-1]:
+            y = run.smooth(x, u, width, t)
+            assert y[0] == 1 and y[2] == x[2]
+            assert torch.allclose(y, -run.smooth(-x, v, w, t), atol=1e-14, rtol=0)
+            if t == 1:
+                assert torch.equal(y, x)
+            else:
+                assert 1 < y[1] < x[1]
+
+
+def test_histogram_and_edges():
+    x = torch.arange(16).double()/16 * 2**-10 + 1
+    s = run.analyze(torch.cat((x, torch.zeros(1))), "FP32", "FP16")
+    assert s["tv"] == 0 and s["zeros"] == 1 and s["ties"] == s["nodes"] == 1
+    s = run.analyze(torch.tensor([2**-25, 65504., 65519., 65520.]), "FP32", "FP16")
+    assert (s["lost"], s["outside"], s["overflow"]) == (1, 2, 1)
+    assert s["temperatures"][-1]["n"] == 3
+
+
+def test_cross_format():
+    for src, dst, n in [("FP16", "BF16", 896), ("BF16", "FP16", 0)]:
+        x = run.nodes(src)
+        s = run.analyze(x[(x >= 1) & (x < 2)], src, dst, True)
+        assert s["orders"][-1]["changed"] == n
+        assert len(s["temperatures"]) == 7

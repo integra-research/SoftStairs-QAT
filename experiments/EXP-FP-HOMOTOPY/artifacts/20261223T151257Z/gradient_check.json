@@ -1,0 +1,282 @@
+[
+  {
+    "batch": 0,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 997808.0616668828,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 0,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 26.1331657038613,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 0,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2198.071953419229,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 0,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 26.152062874074588,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 1,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 1091071.0666555883,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 1,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 27.62041825772502,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 1,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2410.807126196801,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 1,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 27.606428071952358,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 2,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 782812.1198412095,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 2,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 25.050024235861162,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 2,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2550.5339491736613,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 2,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 25.051865129794287,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 3,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 1082529.2237472883,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 3,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 29.251127935749256,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 3,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 3551.41302703559,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 3,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 29.25237697965992,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 4,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 971894.0132745799,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 4,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 26.705953743305347,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 4,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 3000.175202690566,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 4,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 26.69928497500991,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 5,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 859288.3460998695,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 5,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 25.207240927198725,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 5,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2270.782114096162,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 5,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 25.19964855966914,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 6,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 792331.3611984822,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 6,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 24.489378831275,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 6,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2937.923245469139,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 6,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 24.50021687476286,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 7,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 962259.9532916626,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 7,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 27.034005008189236,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 7,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2577.7466293364887,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 7,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 27.087877678444357,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 8,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 745297.6800976563,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 8,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 26.304130856741818,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 8,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2194.8005349429263,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 8,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 26.317452109280545,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 9,
+    "path": "FP16-BF16",
+    "rule": "stairs",
+    "norm": 834260.3409089344,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 9,
+    "path": "FP16-BF16",
+    "rule": "ste",
+    "norm": 24.255907707824502,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 9,
+    "path": "FP32-BF16",
+    "rule": "stairs",
+    "norm": 2367.6991660662584,
+    "relative_error": 0.0
+  },
+  {
+    "batch": 9,
+    "path": "FP32-BF16",
+    "rule": "ste",
+    "norm": 24.27339152842425,
+    "relative_error": 0.0
+  }
+]
