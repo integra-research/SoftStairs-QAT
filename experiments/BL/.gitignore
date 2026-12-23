@@ -1,0 +1,4 @@
+*/artifacts/*
+!*/artifacts/.gitkeep
+!*/results/runs.csv
+!*/results/curves.csv

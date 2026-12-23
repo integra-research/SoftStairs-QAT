@@ -1,0 +1,2 @@
+run,bits,seed,steps,lr,best_epoch,metric,val_score,test_score,test_loss,test_count,peak_bytes,optimizer_bytes,commit
+ResQAdam-w2-s0-543df99170,2,0,8000,1e-05,1,NLL nats/token,4.2410685028880835,4.174387499690056,4.174387499690056,65408,27488179712,9473523256,ca1034428679d1358c86d2c406e95b5c04b45c29
