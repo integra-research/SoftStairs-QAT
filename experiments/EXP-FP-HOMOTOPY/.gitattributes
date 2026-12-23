@@ -1,0 +1,13 @@
+# Generated measurements and byte-for-byte snapshots remain accessible by link.
+artifacts/** linguist-generated
+artifacts/**/*.svg -diff
+artifacts/**/*.txt -whitespace
+artifacts/**/line.json -diff
+artifacts/**/splits.json -diff
+artifacts/**/gradients.json -diff
+artifacts/**/per_image.json -diff
+artifacts/**/block_per_image.json -diff
+artifacts/**/strata.json -diff
+artifacts/**/metrics.json -diff
+artifacts/**/images.json -diff
+artifacts/**/run.json -linguist-generated

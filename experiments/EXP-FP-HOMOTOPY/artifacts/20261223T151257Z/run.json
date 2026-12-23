@@ -1,0 +1,77 @@
+{
+  "id": "20261223T151257Z",
+  "status": "completed",
+  "seed": 0,
+  "torch": "2.13.0+cu130",
+  "torchvision": "0.28.0+cu130",
+  "python": "3.10.18 (main, Jun  4 2025, 08:56:00) [GCC 13.3.0]",
+  "numpy": "2.2.6",
+  "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+  "cuda": "13.0",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "checkpoint": "/home/user/.cache/torch/hub/checkpoints/resnet18-f37072fd.pth",
+  "sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+  "transforms": "ImageClassification(\n    crop_size=[224]\n    resize_size=[256]\n    mean=[0.485, 0.456, 0.406]\n    std=[0.229, 0.224, 0.225]\n    interpolation=InterpolationMode.BILINEAR\n)",
+  "epochs": 40,
+  "fit_batch": 256,
+  "optimizer": "AdamW",
+  "lr": 0.001,
+  "weight_decay": 0.01,
+  "revision": "32906486742c459b0ecb0950d57a0533097b1537",
+  "changes": "?? change.bundle\n?? experiments/BL/\n?? experiments/EXP-DSQ/\n?? experiments/EXP-FP-HOMOTOPY/\n?? experiments/EXP-LSQ/\n",
+  "command": ".venv/bin/python experiments/EXP-FP-HOMOTOPY/fit_head.py",
+  "head_sha256": "2e38c821b0f4b827f763ec0494ddf1fe510231556cba6d5dc402dc18c9a93817",
+  "split_sha256": "c00440278bdc90f9c6a81bea683b8ad1d0b4ecf9c6864433f105895d84c467b7",
+  "fit_end": "20261223T151336Z",
+  "eval_start": "20261223T151358Z",
+  "test_n": 25250,
+  "batch": 48,
+  "paths": [
+    "FP16-BF16",
+    "FP32-BF16"
+  ],
+  "modes": [
+    "soft",
+    "mid",
+    "other",
+    "hard"
+  ],
+  "sites": {
+    "layer1": [
+      0
+    ],
+    "layer2": [
+      2
+    ],
+    "layer4": [
+      6
+    ],
+    "joint": [
+      0,
+      2,
+      6
+    ]
+  },
+  "stages": [
+    "layer1.0",
+    "layer1.1",
+    "layer2.0",
+    "layer2.1",
+    "layer3.0",
+    "layer3.1",
+    "layer4.0",
+    "layer4.1",
+    "pool",
+    "logits"
+  ],
+  "temperature": 0.01,
+  "eval_end": "20261223T151631Z",
+  "grad_start": "20261223T151636Z",
+  "train_batches": 10,
+  "train_batch_size": 32,
+  "criterion": "mean cross entropy",
+  "bn_reset": true,
+  "optimizer_steps_backbone": 0,
+  "grad_end": "20261223T151701Z",
+  "equal_logits": true
+}

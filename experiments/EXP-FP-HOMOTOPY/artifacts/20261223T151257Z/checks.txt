@@ -1,0 +1,1 @@
+Passed: disjoint splits, test labels and paired counts, downstream coverage, 10 batches x 32 conditions with equal logits/loss for both backward rules. Quantile arrays: P25, P50, P75.
