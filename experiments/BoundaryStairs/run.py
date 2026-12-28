@@ -16,12 +16,11 @@ import torch
 
 from experiments.BL import runner
 from .method import Stairs
+from .supervise import BASE, OUT, GPU, gpu_idle
 from .task import LAYERS, TOKENS, build
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT/"artifacts"
 BL = "789041c4c9a556ef7a24840a77ee17457eb2892b"
-BASE = Path("/workspace/BL-789041c/experiments/EXP-BL-Qwen/artifacts")
 PROFILES = list(itertools.product((0.25, 0.5), (1, 2)))
 
 
@@ -46,17 +45,32 @@ def matrix(profile=None):
 
 
 def verify_bl(folder):
-    expected = {(m,b,s): cfg for _,_,m,cfg,b,s in baseline()}
+    expected = {(m,b,s): (spec, cfg) for spec,_,m,cfg,b,s in baseline()}
     for path in folder.glob("*/run.json"):
         meta = json.loads(path.read_text())
         key = meta["method"], meta["bits"], meta["seed"]
         if (meta["commit"] != BL or meta["status"] != "completed" or meta["steps"] != 8000
                 or meta["experiment"] != "EXP-BL-Qwen" or meta["layers"] != LAYERS
                 or meta["data_version"]["token_sha256"] != TOKENS
-                or meta["config"] != expected.pop(key, None)):
+                or (meta["hypothesis"], meta["config"]) != expected.pop(key, None)
+                or meta["run_id"] != path.parent.name or meta["best_epoch"] != 0
+                or meta["data_version"]["model"] != meta["hypothesis"]["revision"]
+                or meta["data_version"]["sources"] != meta["hypothesis"]["sources"]):
             raise ValueError(path)
-        test = json.loads(path.with_name("test.json").read_text())
-        if test["count"] != 65408 or not math.isfinite(test["score"]):
+        with path.with_name("metrics.jsonl").open() as stream:
+            for step in range(1, 8001):
+                row = json.loads(stream.readline())
+                if (row["split"] != "train" or row["step"] != step or row["epoch"] != 0
+                        or not math.isfinite(row["loss"]) or row["lr"] != meta["config"]["lr"]):
+                    raise ValueError((path, step))
+            val = json.loads(stream.readline())
+            if (stream.read() or val["split"] != "validation" or val["step"] != 8000
+                    or val["epoch"] != 0):
+                raise ValueError(path)
+        for row in (val, json.loads(path.with_name("test.json").read_text())):
+            if row["count"] != 65408 or not all(math.isfinite(row[k]) for k in ("score", "loss")):
+                raise ValueError(path)
+        if path.with_name("best.pt").stat().st_size == 0:
             raise ValueError(path)
     if expected:
         raise ValueError(f"Missing BL runs: {list(expected)}")
@@ -70,7 +84,7 @@ def resource_check():
                                         "--format=csv,noheader,nounits"], text=True).strip()
     uuid, free, util = query("uuid,memory.free,utilization.gpu").split(", ")
     print(uuid, free, util, flush=True)
-    if uuid != "GPU-788e3832-072e-5370-111a-63745bfb5435" or int(free) < 40000 or int(util):
+    if uuid != GPU or int(free) < 40000 or int(util):
         raise RuntimeError("GPU busy or unexpected device")
     if shutil.disk_usage(ROOT).free < 8 * 2**30:
         raise RuntimeError("Insufficient checkpoint space")
@@ -99,6 +113,8 @@ def ready():
 
 def queue():
     with ready():
+        if not gpu_idle():
+            raise RuntimeError("GPU busy")
         print("pid", os.getpid(), flush=True)
         scores = {p: {} for p in PROFILES}
         for plan in matrix():
@@ -116,15 +132,19 @@ def queue():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["plan", "check-data", "preflight", "queue"])
+    parser.add_argument("action", choices=["plan", "check-data", "verify-bl", "preflight", "queue"])
     action = parser.parse_args().action
     signal.signal(signal.SIGTERM, runner.interrupt)
     if action == "plan":
         for plan in matrix():
             print(plan[0]["id"], *plan[2:])
         print("Then 12 full runs with the validation winner and normalized SoftStairs")
+    elif action == "verify-bl":
+        verify_bl(BASE)
     elif action == "preflight":
         with ready():
+            if not gpu_idle():
+                raise RuntimeError("GPU busy")
             resource_check()
             print("Ready")
     elif action == "check-data":

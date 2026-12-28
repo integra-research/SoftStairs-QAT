@@ -36,3 +36,12 @@ if "$py" -m experiments.BoundaryStairs.run preflight; then
     echo $!
 fi
 ```
+
+Вместо ручного запуска можно один раз запустить [ожидание](supervise.py) с PID текущей очереди BL в контейнере. Пока BL работает, процесс раз в минуту проверяет статусы, удерживает только supervisor.lock и не обращается к CUDA. После выхода BL сверяет обе стратегии, разрядности, seed, конфигурации, хеши токенов, слои, 8000 шагов каждого журнала, validation, test и наличие чекпойнтов. При ошибке останавливается. После освобождения GPU повторяет preflight и один раз запускает queue. PID дочерней очереди записывает в supervisor.log.
+
+```bash
+out=experiments/BoundaryStairs/artifacts
+mkdir -p "$out"
+nohup "$py" -u -m experiments.BoundaryStairs.supervise "$bl_pid" >> "$out/supervisor.log" 2>&1 </dev/null &
+echo $!
+```

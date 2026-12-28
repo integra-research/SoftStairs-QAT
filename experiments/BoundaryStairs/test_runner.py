@@ -80,14 +80,21 @@ def test_queue_gate(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "BASE", tmp_path)
     monkeypatch.setattr(run, "OUT", tmp_path/"stairs")
     (tmp_path/"queue.lock").touch()
+    metrics = "".join(json.dumps(dict(step=i, epoch=0, split="train", loss=5., lr=1e-5)) + "\n"
+                      for i in range(1, 8001))
+    metrics += json.dumps(dict(step=8000, epoch=0, split="validation", count=65408, loss=5., score=5.))
     for spec, _, method, cfg, bits, seed in run.baseline():
         folder = tmp_path/f"{method}-{bits}-{seed}"
         folder.mkdir()
         runner.write(folder/"run.json", dict(commit=run.BL, method=method, config=cfg, bits=bits,
                                              seed=seed, steps=8000, status="completed",
                                              experiment=spec["id"], layers=run.LAYERS,
-                                             data_version=dict(token_sha256=run.TOKENS)))
-        runner.write(folder/"test.json", dict(count=65408, score=5.0))
+                                             hypothesis=spec, run_id=folder.name, best_epoch=0,
+                                             data_version=dict(token_sha256=run.TOKENS,
+                                                               model=spec["revision"], sources=spec["sources"])))
+        (folder/"metrics.jsonl").write_text(metrics)
+        (folder/"best.pt").write_bytes(b"test")
+        runner.write(folder/"test.json", dict(count=65408, score=5.0, loss=5.0))
     with run.ready():
         with pytest.raises(SystemExit):
             with run.ready():
@@ -96,3 +103,19 @@ def test_queue_gate(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         with run.ready():
             pytest.fail("Incomplete BL")
+
+
+def test_supervisor(tmp_path, monkeypatch):
+    import os
+    from experiments.BoundaryStairs import supervise
+
+    monkeypatch.setattr(supervise, "BASE", tmp_path)
+    assert supervise.waiting(os.getpid())
+    (tmp_path/"failed").mkdir()
+    runner.write(tmp_path/"failed"/"run.json", dict(status="failed"))
+    with pytest.raises(RuntimeError):
+        supervise.waiting(os.getpid())
+    for processes in ["102438", ""]:
+        replies = iter([supervise.GPU + ", 40500, 0", processes])
+        monkeypatch.setattr(supervise.subprocess, "check_output", lambda *a, **kw: next(replies))
+        assert supervise.gpu_idle() == (not processes)
