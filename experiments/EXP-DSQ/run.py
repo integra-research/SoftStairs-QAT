@@ -10,22 +10,29 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from experiments.BL.protocol import run
+from protocol import run
 from softstairs_qat import SoftStairsQuantizer
 
 
 class DSQQuantizer(SoftStairsQuantizer):
-    def __init__(self, model, config, *, alpha, excluded_modules):
+    def __init__(self, model, config, *, alpha, excluded_modules, formula="midpoint"):
         if not math.isfinite(alpha) or alpha < 0:
             raise ValueError("alpha must be finite and nonnegative")
+        if formula not in ("midpoint", "legacy"):
+            raise ValueError("unknown clipping formula")
+        self.formula = formula
         self.alpha = alpha
         super().__init__(model, config, excluded_modules=excluded_modules)
         self._stairs = self._hook_fn
         self._hook_fn = self._bounded_stairs
 
     def clipping_bounds(self, temperature):
-        factor = 1 + self.alpha * temperature
-        return self._get_q_min() * factor, self._get_q_max() * factor
+        lo, hi = self._get_q_min(), self._get_q_max()
+        if self.formula == "legacy":
+            factor = 1 + self.alpha * temperature
+            return lo * factor, hi * factor
+        delta = self.alpha * temperature * (hi - lo) / 2
+        return lo - delta, hi + delta
 
     def _bounded_stairs(self, codes, temperature, *args):
         lower, upper = self.clipping_bounds(temperature)
@@ -55,6 +62,14 @@ class DSQQuantizer(SoftStairsQuantizer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--alpha", type=float, default=0.25)
+    parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--formula", choices=("midpoint", "legacy"), default="midpoint")
     options, remaining_args = parser.parse_known_args()
     sys.argv[1:] = remaining_args
-    run(partial(DSQQuantizer, alpha=options.alpha), Path(__file__), f"dsq-temp-alpha-{options.alpha:g}")
+    if options.baseline:
+        label = "exp-baseline" if options.formula == "legacy" else "midpoint-v1-softstairs"
+        run(SoftStairsQuantizer, Path(__file__), label)
+    else:
+        prefix = "dsq-temp" if options.formula == "legacy" else "midpoint-v1-dsq"
+        factory = partial(DSQQuantizer, alpha=options.alpha, formula=options.formula)
+        run(factory, Path(__file__), f"{prefix}-alpha-{options.alpha:g}")

@@ -1,4 +1,4 @@
-"""Shared image classification protocol for baselines and QAT experiments."""
+"""Frozen DSQ image protocol from 5bae60f, independent of PR #12."""
 
 import argparse
 import hashlib
@@ -6,6 +6,7 @@ import json
 import math
 import random
 import subprocess
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -166,7 +167,7 @@ def write_json(path, value):
     pending.replace(path)
 
 
-def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False, baseline=False):
+def run(quantizer_class, entrypoint, label):
     parser = argparse.ArgumentParser(description=f"Image classification experiment: {label}")
     parser.add_argument("--deit-food101", action="store_true",
                         help="Use DeiT-S/16 and Food-101 with ImageNet weights in data-root")
@@ -191,10 +192,6 @@ def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False, baseline
     parser.add_argument("--t-end", type=float, default=0.05)
     parser.add_argument("--t-tau", type=float, default=8.0)
     parser.add_argument("--smoke", action="store_true", help="One epoch on synthetic data without pretrained weights")
-    if baseline:
-        parser.add_argument("--mode", choices=("softstairs", "torch-qat"), default="softstairs")
-    if supports_theta_l1:
-        parser.add_argument("--theta-l1", type=float, default=0.0, help="Weight of mean absolute theta")
     parser.add_argument("--regularized", action="store_true",
                         help="Food-101 regularization and best validation FQ checkpoint")
     args = parser.parse_args()
@@ -209,11 +206,7 @@ def run(quantizer_class, entrypoint, label, *, supports_theta_l1=False, baseline
         if not args.deit_food101 or args.mode != "softstairs" or entrypoint.parent.name not in ("BL", "EXP-DSQ"):
             parser.error("--regularized requires Food-101 SoftStairs or DSQ")
         label = "reg1-" + label
-    if args.mode == "torch-qat":
-        label = "torch-qat"
-    args.theta_l1 = getattr(args, "theta_l1", 0.0)
-    if not math.isfinite(args.theta_l1) or args.theta_l1 < 0:
-        parser.error("--theta-l1 must be finite and nonnegative")
+    args.theta_l1 = 0.0
     if not (0 < args.t_end <= args.t_start <= 0.5 and args.t_tau > 0):
         parser.error("require 0 < t-end <= t-start <= 0.5 and t-tau > 0")
     if args.epochs < 1 or args.batch_size < 2:
@@ -258,10 +251,12 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         label = f"deit-s16-food101-{label}"
     regularization = f"-l1-{args.theta_l1:g}" if args.theta_l1 else ""
     run_id = f"{label}{regularization}-b{bits}-seed{args.seed}-{uuid4().hex[:8]}"
+    if args.smoke:
+        run_id = "smoke-" + run_id
     artifact = entrypoint.resolve().parent / "artifacts" / run_id
     artifact.mkdir(parents=True)
     metadata = dict(vars(args), bits=bits, data_root=str(args.data_root.resolve()), status="running",
-                    hypothesis="EXP-LSQ" if entrypoint.parent.name == "EXP-LSQ" else None, run_id=run_id, variant=label,
+                    hypothesis="EXP-DSQ", run_id=run_id, variant=label,
                     data="FakeData" if args.smoke else "CIFAR-100 torchvision standard splits",
                     pretrained=None if args.smoke else "IMAGENET1K_V1",
                     epochs=1 if args.smoke else args.epochs,
@@ -281,7 +276,7 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in (Path(__file__).resolve(), entrypoint.resolve())
     }
-    source = "experiments/BL/torch_qat.py" if args.mode == "torch-qat" else "softstairs_qat/core/quantizer.py"
+    source = "softstairs_qat/core/quantizer.py"
     metadata["sources"][source] = hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
     write_json(artifact / "run.json", metadata)
     try:
@@ -292,35 +287,34 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         np.random.seed(args.seed)
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
+        start = time.monotonic()
         device = torch.device(args.device)
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
+            metadata["gpu"] = torch.cuda.get_device_name(device)
+        metadata.update(precision="fp32", steps=0, optimizer="AdamW")
+        metadata.setdefault("selection", "last epoch")
+        if not food:
+            metadata["model"] = "inception_v3"
         train, val, test, val_indices, train_eval = make_loaders(args)
         write_json(artifact / "split.json", {"validation_indices": val_indices})
         if food:
             model = make_deit(args.data_root, pretrained=not args.smoke).to(device)
         else:
             model = make_model(pretrained=not args.smoke).to(device)
-        if args.mode == "torch-qat":
-            from experiments.BL.torch_qat import TorchWeightQAT
-
-            quantizer = TorchWeightQAT(model, bits)
-            metadata["quantizer"] = dict(type="torch_weight_fake_quant", n_bits=bits,
-                                         per_channel=True, quant_min=quantizer.qmin,
-                                         quant_max=quantizer.qmax)
-            write_json(artifact / "run.json", metadata)
-        else:
-            excluded = {name for name, module in model.named_modules()
-                        if not isinstance(module, (nn.Conv2d, nn.Linear))}
-            config = QuantizationConfig(
-                type="naive", n_bits=bits, t_scheduler_strategy="exp",
-                symmetric=not args.normalized_asymmetric, normalized=args.normalized_asymmetric,
-                async_t_factor=1.0,
-                per_row=True, code_warp=False, moving_average=True,
-                t_start=args.t_start, t_end=args.t_end, t_tau=args.t_tau,
-                n_steps=metadata["epochs"] * len(train),
-            )
-            metadata["quantizer"] = vars(config)
-            write_json(artifact / "run.json", metadata)
-            quantizer = quantizer_class(model, config, excluded_modules=excluded)
+        excluded = {name for name, module in model.named_modules()
+                    if not isinstance(module, (nn.Conv2d, nn.Linear))}
+        config = QuantizationConfig(
+            type="naive", n_bits=bits, t_scheduler_strategy="exp",
+            symmetric=not args.normalized_asymmetric, normalized=args.normalized_asymmetric,
+            async_t_factor=1.0,
+            per_row=True, code_warp=False, moving_average=True,
+            t_start=args.t_start, t_end=args.t_end, t_tau=args.t_tau,
+            n_steps=metadata["epochs"] * len(train),
+        )
+        metadata["quantizer"] = vars(config)
+        write_json(artifact / "run.json", metadata)
+        quantizer = quantizer_class(model, config, excluded_modules=excluded)
         if args.sgd:
             optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0, weight_decay=0)
             metadata.update(optimizer="sgd", momentum=0, weight_decay=0,
@@ -338,10 +332,7 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
         theta_count = sum(theta.numel() for theta in theta_parameters)
         batch_log = artifact / "batch_metrics.jsonl"
         for epoch in range(1, metadata["epochs"] + 1):
-            if args.mode == "torch-qat":
-                quantizer.observe(True)
-            else:
-                quantizer.activate_hooks()
+            quantizer.activate_hooks()
             model.train()
             loss_sum, count, correct = 0.0, 0, 0
             task_loss_sum = theta_l1_sum = 0.0
@@ -372,6 +363,8 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                 optimizer.step()
                 quantizer.step()
                 batch_loss = loss.detach().item()
+                if not math.isfinite(batch_loss):
+                    raise FloatingPointError(batch_loss)
                 batch_correct = (logits.detach().argmax(dim=1) == labels).sum().item()
                 batch_accuracy = 100 * batch_correct / len(labels)
                 correct += batch_correct
@@ -433,8 +426,17 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
                     metadata.update(best_epoch=epoch, best_val_fq=best_accuracy)
                     write_json(artifact / "run.json", metadata)
             if food and (bits == 4 or args.regularized) and args.mode == "softstairs" and entrypoint.parent.name in ("BL", "EXP-DSQ"):
-                from experiments.BL.weight_stats import weight_snapshot
+                from weight_stats import weight_snapshot
                 append_metric(artifact / "weight_stats.jsonl", weight_snapshot(quantizer, epoch))
+            if not all(math.isfinite(v) for v in record.values()):
+                raise FloatingPointError(record)
+            metadata.update(steps=quantizer.current_step, seconds=time.monotonic() - start,
+                            optimizer_state_bytes=sum(v.numel() * v.element_size()
+                                                      for state in optimizer.state.values()
+                                                      for v in state.values() if torch.is_tensor(v)))
+            if device.type == "cuda":
+                metadata["peak_cuda_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+            write_json(artifact / "run.json", metadata)
             append_metric(artifact / "metrics.jsonl", record)
             print(record, flush=True)
 
@@ -450,7 +452,9 @@ def run_one(quantizer_class, entrypoint, label, args, bits):
             **({"accuracy_ss": test_metrics["accuracy_ss"]} if args.mode == "softstairs" else {}),
             "accuracy_fake_quant": test_metrics["accuracy_fake_quant"],
         })
-        metadata["status"] = "completed"
+        metadata.update(status="completed", seconds=time.monotonic() - start)
+        if device.type == "cuda":
+            metadata["peak_cuda_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
     except BaseException as error:
         metadata["status"] = "interrupted" if isinstance(error, KeyboardInterrupt) else "failed"
         metadata["error"] = repr(error)

@@ -14,8 +14,8 @@ from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 
 from run import DSQQuantizer, SoftStairsQuantizer
-from experiments.BL import protocol as bl
-from experiments.BL.weight_stats import weight_snapshot
+import protocol as bl
+from weight_stats import weight_snapshot
 
 
 def split_indices(labels):
@@ -120,7 +120,7 @@ def run_one(bits, alpha, root, smoke):
         if alpha is None:
             q = SoftStairsQuantizer(model, cfg, excluded_modules=excluded)
         else:
-            q = DSQQuantizer(model, cfg, alpha=alpha, excluded_modules=excluded)
+            q = DSQQuantizer(model, cfg, alpha=alpha, excluded_modules=excluded, formula="legacy")
         opt = torch.optim.SGD(model.parameters(), lr=0.01, momentum=0., weight_decay=0.)
         for epoch in range(1, epochs + 1):
             loss, acc = train_epoch(model, q, train, opt, epoch, out)

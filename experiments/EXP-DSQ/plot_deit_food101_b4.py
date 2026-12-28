@@ -1,7 +1,7 @@
 import json,ast
 from pathlib import Path
 root=Path("experiments/EXP-DSQ/artifacts").resolve()
-assert root==Path("/home/user/projects/SoftStairs-QAT/experiments/EXP-DSQ/artifacts")
+assert root == Path(__file__).resolve().parent / "artifacts"
 import argparse
 parser=argparse.ArgumentParser()
 parser.add_argument("--reg1", choices=["2","4"])
@@ -16,7 +16,7 @@ def completed(folder, pattern):
     if len(candidates)!=1:
         raise ValueError((pattern,candidates))
     return candidates[0]
-base=completed(Path("experiments/BL/artifacts"),f"deit-s16-food101-{tag}exp-baseline-b{bits}-seed0-*")
+base=completed(root,f"deit-s16-food101-{tag}exp-baseline-b{bits}-seed0-*")
 keep=[base]+[completed(root,f"deit-s16-food101-{tag}dsq-temp-alpha-{a}-b{bits}-seed0-*") for a in alphas]
 def rows(p):
     return list(map(json.loads,(p/"metrics.jsonl").read_text().splitlines()))
