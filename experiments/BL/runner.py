@@ -123,7 +123,19 @@ def evaluate(model, loader, batch):
     return dict(loss=loss/total, score=score/total, count=total)
 
 
-def execute(plan, device):
+def score(method, model, loader, batch):
+    if not hasattr(method, "hard"):
+        return evaluate(model,loader,batch)
+    method.hard(True)
+    try:
+        result = evaluate(model,loader,batch)
+    finally:
+        method.hard(False)
+    result["soft_score"] = evaluate(model,loader,batch)["score"]
+    return result
+
+
+def execute(plan, device, method_cls=Method):
     spec, factory, name, cfg, bits, seed = plan
     rid = f"{spec['id']}-w{bits}-s{seed}-{uuid4().hex[:10]}"
     owner = factory.parent if factory is not None else BASE/name
@@ -140,6 +152,9 @@ def execute(plan, device):
         meta["packages"] = {p:importlib.metadata.version(p) for p in ("torch","numpy")}
         meta["commit"] = subprocess.check_output(["git","rev-parse","HEAD"],cwd=BASE,text=True).strip()
         paths = [*BASE.glob("*.py"),*BASE.glob("*/*.py"),BASE/name/"config.json"]
+        if method_cls is not Method:
+            paths[-1] = BASE/"torchqat"/"config.json"
+            paths.extend(factory.parent.glob("*.py"))
         if factory:
             paths.extend([factory, factory.with_name("hypothesis.md")])
         meta["sha256"] = {str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -163,7 +178,7 @@ def execute(plan, device):
         meta.update(layers=names, data_version=version)
         write(out/"run.json",meta)
         model.to(device)
-        method = Method(model,names,name,bits,cfg)
+        method = method_cls(model,names,name,bits,cfg)
         steps = len(train)*spec["epochs"]
         schedule_steps = spec.get("schedule_steps", steps)
         best = None
@@ -194,7 +209,7 @@ def execute(plan, device):
                     torch.cuda.synchronize(device)
                 speed = units/(time.monotonic()-start)
                 method.observe(False)
-                metrics = evaluate(model,val,batch)
+                metrics = score(method,model,val,batch)
                 record = dict(split="validation",epoch=epoch,step=t,**metrics,units_per_s=speed,
                               optimizer_bytes=method.state_bytes(),
                               peak_bytes=torch.cuda.max_memory_allocated(device) if device.type=="cuda" else None)
@@ -207,7 +222,8 @@ def execute(plan, device):
         if t != steps:
             raise ValueError("Actual step count differs from budget")
         model.load_state_dict(torch.load(out/"best.pt",map_location="cpu",weights_only=True))
-        write(out/"test.json",evaluate(model,test,batch))
+        if not spec.get("validation_only"):
+            write(out/"test.json",score(method,model,test,batch))
         meta.update(status="completed", steps=t)
     except BaseException as exc:
         meta["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
@@ -215,6 +231,7 @@ def execute(plan, device):
         raise
     finally:
         write(out/"run.json",meta)
+    return out
 
 
 def interrupt(signum, frame):

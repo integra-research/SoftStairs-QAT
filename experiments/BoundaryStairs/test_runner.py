@@ -1,0 +1,74 @@
+import copy
+import json
+
+import pytest
+import torch
+
+from experiments.BL import runner
+from experiments.BoundaryStairs.method import Stairs
+from experiments.BoundaryStairs.run import PROFILES, matrix, select, verify_bl
+
+
+def test_matrix(tmp_path):
+    assert len(list(matrix())) == 8
+    assert len(list(matrix(PROFILES[0]))) == 12
+    scores = {p: {2: 10-i, 4: 5} for i, p in enumerate(PROFILES)}
+    assert select(scores) == PROFILES[-1]
+    with pytest.raises(ValueError):
+        verify_bl(tmp_path)
+
+
+@pytest.mark.parametrize("alpha", [None, 0.5, 1.])
+def test_restore(alpha):
+    _, _, _, cfg, bits, _ = next(matrix())
+    cfg.update(alpha=alpha)
+    model = torch.nn.Sequential(torch.nn.Linear(8, 4))
+    method = Stairs(model, ["0"], "softstairs" if alpha is None else "boundary", bits, cfg)
+    layer = method.layers[0][0]
+    x = torch.randn(3, 8)
+    model(x).sum().backward()
+    model(x).sum().backward()
+    assert layer.step == 0
+    method.update(1, cfg["lr"], 1)
+    assert layer.step == 1
+    model.eval()
+    method.observe(False)
+    state = copy.deepcopy(model.state_dict())
+    soft = model(x)
+    method.hard(True)
+    hard = model(x)
+    assert not torch.equal(hard, soft)
+    method.hard(False)
+    torch.testing.assert_close(model(x), soft)
+    torch.testing.assert_close(model.state_dict(), state)
+    model.train()
+    method.observe(True)
+    model.zero_grad()
+    model(x * 5).sum().backward()
+    method.update(2, cfg["lr"], 1)
+    model.load_state_dict(state)
+    model.eval()
+    assert layer.step == 1
+    torch.testing.assert_close(model(x), soft)
+    with pytest.raises(ValueError):
+        method.update(3, cfg["lr"], 1)
+
+
+@pytest.mark.parametrize("profile", [None, PROFILES[0]])
+def test_execute(tmp_path, profile):
+    spec, _, name, cfg, bits, seed = next(matrix(profile))
+    factory = tmp_path/"task.py"
+    factory.write_text("from experiments.BL.runner import synthetic\n"
+                       "def build(spec, seed, device): return synthetic('torchqat', device)\n")
+    (tmp_path/"hypothesis.md").touch()
+    plan = dict(spec, steps=2), factory, name, dict(cfg, steps=2), bits, seed
+    folder = runner.execute(plan, torch.device("cpu"), Stairs)
+    assert json.loads((folder/"run.json").read_text())["status"] == "completed"
+    records = [json.loads(line) for line in (folder/"metrics.jsonl").read_text().splitlines()]
+    assert records[0]["temperature"] == 1
+    assert records[1]["temperature"] == pytest.approx(0.505)
+    assert "soft_score" in records[2] and records[2]["optimizer_bytes"] > 0
+    if profile:
+        assert "soft_score" in json.loads((folder/"test.json").read_text())
+    else:
+        assert not (folder/"test.json").exists()
