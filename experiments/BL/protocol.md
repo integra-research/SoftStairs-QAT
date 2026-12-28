@@ -134,3 +134,10 @@ names — список путей к уникальным обучаемым с�
 export PYTHONPATH=/workspace/data/bl/libs
 .venv/bin/python -m experiments.BL.runner --hypothesis experiments/EXP-BL-Qwen/hypothesis.md --device cuda
 ```
+
+Для выгрузки новой серии передайте имена шести каталогов одного метода в порядке W2, W4 и seed 0, 1, 2 внутри разрядности. После выгрузки повторите команду без --runs и --export для сверки с журналами.
+
+```bash
+exp=experiments/EXP-BL-Qwen
+python3 experiments/BL/results.py torchqat --experiment "$exp" --runs "$@" --export "$exp/results/torchqat"
+```

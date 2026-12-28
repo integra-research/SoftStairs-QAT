@@ -25,7 +25,7 @@ def table(rows):
     return out.getvalue()
 
 
-def read_run(folder, spec, cfg, name):
+def read_run(folder, spec, cfg, name, method=None):
     require(Path(name).name == name and name not in ("", ".."), name)
     root = folder / "artifacts" / name
     meta = json.loads((root / "run.json").read_text())
@@ -33,8 +33,8 @@ def read_run(folder, spec, cfg, name):
     settings = dict(cfg)
     if isinstance(settings["lr"], dict):
         settings["lr"] = settings["lr"][str(bits)]
-    require(meta["run_id"].removeprefix("EXP-") == name and
-            meta["method"] == folder.name and meta["status"] == "completed" and
+    require(name in (meta["run_id"], meta["run_id"].removeprefix("EXP-")) and
+            meta["method"] == (method or folder.name) and meta["status"] == "completed" and
             meta["hypothesis"] == spec and meta["config"] == settings,
             f"{name}: wrong run, status or setup")
     losses, rates, curve, validation = [], [], [], []
@@ -81,15 +81,16 @@ def read_run(folder, spec, cfg, name):
     return result, curve
 
 
-def collect(folder, names):
+def collect(folder, names, method=None):
+    method = method or folder.name
     text = (folder / "hypothesis.md").read_text()
     block, = re.findall(r"^`{3}baseline-json\s*\n(.*?)^`{3}", text, re.M | re.S)
     spec = json.loads(block)
-    cfg = json.loads((folder / "config.json").read_text())
-    cfg.update(spec["methods"][folder.name])
+    cfg = json.loads((BASE / method / "config.json").read_text())
+    cfg.update(spec["methods"][method])
     runs, points = [], []
     for name in names:
-        run, series = read_run(folder, spec, cfg, name)
+        run, series = read_run(folder, spec, cfg, name, method)
         runs.append(run)
         points.extend(series)
     expected = list(itertools.product(spec["bits"], spec["seeds"]))
@@ -102,13 +103,16 @@ def main():
     parser.add_argument("method", choices=("qar", "resqadam", "torchqat", "trs"))
     parser.add_argument("--export", type=Path, help="New directory for an independent copy")
     parser.add_argument("--runs", nargs="+", help="Artifact directories in hypothesis order")
+    parser.add_argument("--experiment", type=Path, help="External EXP directory with hypothesis and artifacts")
     args = parser.parse_args()
-    folder = BASE / args.method
+    folder = args.experiment or BASE / args.method
     published = folder / "results"
+    if args.experiment:
+        published = published / args.method
     if args.runs and not args.export:
         parser.error("--runs requires --export")
     names = args.runs or [r["run"] for r in csv.DictReader((published / "runs.csv").read_text().splitlines())]
-    files = collect(folder, names)
+    files = collect(folder, names, args.method)
     if args.export:
         args.export.mkdir(parents=True, exist_ok=False)
         for key, content in files.items():
