@@ -1,0 +1,2 @@
+run,bits,seed,steps,lr,best_epoch,metric,val_score,test_score,test_loss,test_count,peak_bytes,optimizer_bytes,commit
+TRS-w2-s0-b45950fdf4,2,0,70400,0.1,392,top1 fraction,0.388000000333786,0.3867,2.367786108016968,10000,1082542592,1113376,527c89e74d9fd9bc719820a56d1450ab35cb7af6

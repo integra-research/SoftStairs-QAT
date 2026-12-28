@@ -1,0 +1,8 @@
+{
+  "lr": 0.01,
+  "ema": 0.99,
+  "factor": 0.001,
+  "momentum": 0.9,
+  "schedule": "cosine",
+  "weight_decay": 0
+}
