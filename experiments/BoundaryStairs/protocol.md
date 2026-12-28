@@ -1,0 +1,36 @@
+# BoundaryStairs · Протокол
+
+PR #8 — 3706778917e33d97b99da6a4e3816b36b120ddde. [BL](../BL/protocol.md) и [EXP-BL-Qwen](../EXP-BL-Qwen/hypothesis.md) — 789041c4c9a556ef7a24840a77ee17457eb2892b.
+
+[План](run.py) берёт постановку Torch QAT из BL. [Загрузчик](task.py) проверяет SHA-256 весов Qwen2.5-0.5B, трёх массивов токенов и порядок 168 Linear без lm_head. FP32, обучаются только выбранные веса. SlimPajama, 8000 блоков по 512 токенов. C4 en validation, блоки [0,128) для validation и [128,256) для test. Один чекпойнт в конце эпохи по hard validation NLL, затем его загрузка перед test.
+
+[Адаптер](method.py) сохраняет moving min/max по выходному каналу Torch QAT, zero point 0, W2 [−2,1], W4 [−8,7]. AdamW, LR 1e−5, β=(0,9, 0,999), weight decay 0. На вход лестницы подаём clip(w/s), на выходе умножаем на s. Hard — round(w/s) к ближайшему целому с выбором чётного при равенстве расстояний, затем clip и умножение на s. Observer заморожен на обеих оценках одного состояния.
+
+После j обновлений T = 1 − 0,99j/N. Конечная T = 0,01 сохраняет ненулевую температуру контроля. SoftStairs использует SoftStairsQuantizeFunction с normalized=True, частотой и множителем температуры 1. BoundaryStairs использует T(1 − (1 − α)rᵏ), где r — расстояние от середины в единицах половины диапазона, ограниченное единицей. В backward один раз применяем BoundaryStairs.derivative при фиксированной локальной температуре.
+
+- Пилот — первые N=500 блоков, seed 0, W2 и W4, α ∈ {0,25, 0,5}, k ∈ {1, 2}. Полное охлаждение за 500 шагов. Выбираем одну пару по минимуму среднего hard validation NLL двух разрядностей, при равенстве сначала меньшее α, затем k. Сохраняем selection.json до основного запуска. Test не оцениваем.
+- Основная серия — N=8000, W2 и W4, seed 0, 1, 2. Для каждой ячейки сначала SoftStairs, затем выбранная BoundaryStairs. NLL в натах на токен, среднее и выборочное стандартное отклонение. Пилоты и незавершённые запуски исключаем.
+- В metrics.jsonl пишем loss и T каждого шага. На первом, каждом сотом и последнем шаге берём столбцы 0, 128, … каждой строки. Доля переходов за шаг измерена при одной шкале до и после AdamW. До обновления считаем долю крайних кодов, средние абсолютные ошибки отсечения и округления в кодах и RMS градиента. На validation сохраняем время обучения с диагностикой, целевые токены/с, peak CUDA allocated и байты состояний AdamW. В validation и test поле score относится к hard, soft_score — к soft.
+
+## Воспроизведение
+
+Из корня отдельной копии в softstairs-qat. Для тестов и проверки данных GPU скрыта.
+
+```bash
+export PYTHONPATH=/workspace/data/bl/libs OMP_NUM_THREADS=4 TOKENIZERS_PARALLELISM=false
+py=/workspace/SoftStairs-QAT/.venv/bin/python
+CUDA_VISIBLE_DEVICES= "$py" -m pytest -q tests/test_boundary_stairs.py experiments/BoundaryStairs experiments/BL/test_baselines.py
+CUDA_VISIBLE_DEVICES= "$py" -m experiments.BoundaryStairs.run plan
+CUDA_VISIBLE_DEVICES= "$py" -m experiments.BoundaryStairs.run check-data
+```
+
+После завершения 12 запусков BL проверить процессы на GPU 2 хоста и отсутствие другой очереди. В контейнере видна только эта A100 как cuda:0. Проверяем блокировку BL, матрицу и результаты в /workspace/BL-789041c/experiments/EXP-BL-Qwen/artifacts, UUID, доступность ≥40000 МиБ и нулевую загрузку. При ошибке очередь останавливается. Повторный запуск с существующими результатами заблокирован.
+
+```bash
+out=experiments/BoundaryStairs/artifacts
+mkdir -p "$out"
+if "$py" -m experiments.BoundaryStairs.run preflight; then
+    nohup "$py" -u -m experiments.BoundaryStairs.run queue >> "$out/queue.log" 2>&1 </dev/null &
+    echo $!
+fi
+```

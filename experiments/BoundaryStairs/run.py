@@ -1,5 +1,6 @@
 """Sequential Qwen comparison after the shared BL matrix."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import gc
 import itertools
@@ -81,14 +82,23 @@ def select(scores):
     return min(PROFILES, key=lambda p: sum(scores[p].values()))
 
 
-def queue():
+@contextmanager
+def ready():
     OUT.mkdir(exist_ok=True)
     with (BASE/"queue.lock").open("r") as lock, (OUT/"queue.lock").open("a") as own:
         for f in (lock, own):
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit(f"Queue lock held: {f.name}")
         verify_bl(BASE)
         if any(OUT.glob("*/run.json")) or (OUT/"selection.json").exists():
             raise RuntimeError("Review existing runs before scheduling")
+        yield
+
+
+def queue():
+    with ready():
         print("pid", os.getpid(), flush=True)
         scores = {p: {} for p in PROFILES}
         for plan in matrix():
@@ -106,13 +116,17 @@ def queue():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["plan", "check-data", "queue"])
+    parser.add_argument("action", choices=["plan", "check-data", "preflight", "queue"])
     action = parser.parse_args().action
     signal.signal(signal.SIGTERM, runner.interrupt)
     if action == "plan":
         for plan in matrix():
             print(plan[0]["id"], *plan[2:])
         print("Then 12 full runs with the validation winner and normalized SoftStairs")
+    elif action == "preflight":
+        with ready():
+            resource_check()
+            print("Ready")
     elif action == "check-data":
         model, names, loaders, _, version = build(baseline()[0][0], 0, torch.device("cpu"))
         print(len(names), list(map(len, loaders)), version)

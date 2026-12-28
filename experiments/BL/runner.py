@@ -207,12 +207,15 @@ def execute(plan, device, method_cls=Method):
                     raise ValueError("Empty train loader")
                 if device.type=="cuda":
                     torch.cuda.synchronize(device)
-                speed = units/(time.monotonic()-start)
+                elapsed = time.monotonic()-start
+                speed = units/elapsed
                 method.observe(False)
                 metrics = score(method,model,val,batch)
                 record = dict(split="validation",epoch=epoch,step=t,**metrics,units_per_s=speed,
                               optimizer_bytes=method.state_bytes(),
                               peak_bytes=torch.cuda.max_memory_allocated(device) if device.type=="cuda" else None)
+                if method_cls is not Method:
+                    record["train_seconds"] = elapsed
                 print(json.dumps(record),file=log,flush=True)
                 value = metrics["score"] * (1 if spec["direction"]=="max" else -1)
                 if best is None or value > best:

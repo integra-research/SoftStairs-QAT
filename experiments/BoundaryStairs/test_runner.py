@@ -72,3 +72,27 @@ def test_execute(tmp_path, profile):
         assert "soft_score" in json.loads((folder/"test.json").read_text())
     else:
         assert not (folder/"test.json").exists()
+
+
+def test_queue_gate(tmp_path, monkeypatch):
+    from experiments.BoundaryStairs import run
+
+    monkeypatch.setattr(run, "BASE", tmp_path)
+    monkeypatch.setattr(run, "OUT", tmp_path/"stairs")
+    (tmp_path/"queue.lock").touch()
+    for spec, _, method, cfg, bits, seed in run.baseline():
+        folder = tmp_path/f"{method}-{bits}-{seed}"
+        folder.mkdir()
+        runner.write(folder/"run.json", dict(commit=run.BL, method=method, config=cfg, bits=bits,
+                                             seed=seed, steps=8000, status="completed",
+                                             experiment=spec["id"], layers=run.LAYERS,
+                                             data_version=dict(token_sha256=run.TOKENS)))
+        runner.write(folder/"test.json", dict(count=65408, score=5.0))
+    with run.ready():
+        with pytest.raises(SystemExit):
+            with run.ready():
+                pytest.fail("Duplicate queue")
+    runner.write(folder/"test.json", dict(count=0, score=5.0))
+    with pytest.raises(ValueError):
+        with run.ready():
+            pytest.fail("Incomplete BL")
