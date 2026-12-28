@@ -1,6 +1,6 @@
 # BL-S34 · Протокол независимых бейзлайнов
 
-Задача S3–S4 для [SoftStairs-QAT](../../docs/PROJECT.md). База — серверная lsq
+Задача S3–S4 для [SoftStairs-QAT](https://github.com/integra-research/SoftStairs-QAT/blob/3da4d8470b6dc07f08f688fc57b1e18448c93d6a/docs/PROJECT.md). База — серверная lsq
 d6df60a7fe46a88ddc0b5e0bec855fb1fbff058b. Границы изменений — experiments/BL.
 Разрешены инфраструктура и синтетические проверки. Решения по новым EXP,
 данным, модели, конкретным контрольным прогонам, подбору, повторам и итоговому
