@@ -45,3 +45,15 @@ mkdir -p "$out"
 nohup "$py" -u -m experiments.BoundaryStairs.supervise "$bl_pid" >> "$out/supervisor.log" 2>&1 </dev/null &
 echo $!
 ```
+
+## Сверка результатов
+
+[Сборщик](results.py) читает журналы ревизии 6fa69f647e68fa40afe2a4a8f3df48f16e4ea7e6. Запускать из отдельной копии с кодом сборщика после завершения серии. Для BL используется каталог очереди 789041c, для QAR — шесть имён из [таблицы](../BL/qar/results/runs.csv). Пути переопределяются через --bl и --qar.
+
+```bash
+export PYTHONPATH=/workspace/data/bl/libs CUDA_VISIBLE_DEVICES=
+/workspace/SoftStairs-QAT/.venv/bin/python -m experiments.BoundaryStairs.results \
+    /workspace/Boundary-3706778/comparison/experiments/BoundaryStairs/artifacts
+```
+
+В pilots остаются восемь запусков без test. Победителя повторно определяем по hard validation NLL и сверяем с selection.json. В runs входят 12 полных запусков двух лестниц и 18 контролей. Неполная матрица, дубликат или расхождение с протоколом прерывает сбор. В summary для каждой разрядности приводим среднее и выборочное стандартное отклонение test NLL. boundary_minus — разности BoundaryStairs − контроль по seed 0, 1, 2. Время BL и QAR восстановлено по скорости и числу целевых токенов, отмечено train_seconds_derived. Поля val_gap и test_gap равны hard − soft. Доля крайних кодов edge_rate объединяет оба края и включает отсечённые веса.

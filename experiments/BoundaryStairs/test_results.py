@@ -1,0 +1,83 @@
+"""Synthetic journals only. No model, training, or GPU."""
+import json
+from statistics import stdev
+
+import pytest
+
+from experiments.BoundaryStairs import results as r
+
+
+def write(path, value):
+    path.write_text(json.dumps(value))
+
+
+def fixture(root, plan, pin, cache):
+    spec, _, method, cfg, bits, seed = plan
+    n = spec["steps"]
+    pilot = spec.get("validation_only", False)
+    folder = root / f"{method}-{bits}-{seed}-{cfg.get('alpha')}-{cfg.get('distance_power')}-{n}"
+    folder.mkdir()
+    version = dict(model=spec["revision"], sources=spec["sources"], token_sha256=r.TOKENS)
+    if pin == r.STAIRS:
+        version.update(weights_sha256=r.WEIGHTS)
+    if pilot:
+        version.update(prefix_blocks=n)
+    write(folder/"run.json", dict(run_id=folder.name, experiment=spec["id"], hypothesis=spec,
+          method=method, bits=bits, seed=seed, steps=n, best_epoch=0, config=cfg, commit=pin,
+          layers=r.LAYERS, data_version=version, status="completed", device="cuda:0",
+          gpu="test", gpu_uuid="test"))
+    (folder/"best.pt").write_bytes(b"fixture")
+    if n not in cache:
+        cache[n] = "".join(json.dumps(dict(split="train", epoch=0, step=i, loss=5., lr=1e-5,
+                            temperature=1 - 0.99*(i-1)/n, **dict.fromkeys(r.DIAGNOSTICS, 0.1)))
+                           + "\n" for i in range(1, n+1))
+    hard = 5. if not pilot else (4. if (cfg["alpha"], cfg["distance_power"]) == (0.5, 2) else 6.)
+    val = dict(split="validation", epoch=0, step=n, count=65408, score=hard, loss=hard,
+               soft_score=10-hard, peak_bytes=20, optimizer_bytes=10, train_seconds=n, units_per_s=511)
+    (folder/"metrics.jsonl").write_text(cache[n] + json.dumps(val))
+    if not pilot:
+        write(folder/"test.json", dict(count=65408, score=hard, loss=hard, soft_score=4.8))
+    return folder
+
+
+def test_collection(tmp_path):
+    cache = {}
+    root, bl = tmp_path/"stairs", tmp_path/"controls"
+    root.mkdir()
+    bl.mkdir()
+    for plan in r.baseline():
+        fixture(bl, plan, r.BL, cache)
+    for plan in [*r.matrix(), *r.matrix((0.5, 2))]:
+        folder = fixture(root, plan, r.STAIRS, cache)
+    failed = root/"failed"
+    failed.mkdir()
+    write(failed/"run.json", dict(status="failed"))
+    scores = {str(p): {"2": 6., "4": 6.} for p in r.PROFILES}
+    scores["(0.5, 2)"] = {"2": 4., "4": 4.}
+    write(root/"selection.json", dict(profile=[0.5, 2], scores=scores))
+    pilots, full, _, excluded = r.stairs_runs(root)
+    assert (len(pilots), len(full), excluded) == (8, 12, [("failed", "failed")])
+    assert all("test" not in row for row in pilots)
+    assert full[0]["test_gap"] == pytest.approx(0.2)
+    assert len(full[0]["curve"]) == 81
+    meta = r.load(folder/"run.json")
+    for key, wrong in (("commit", r.BL), ("seed", 7), ("data_version", {}), ("layers", [])):
+        write(folder/"run.json", dict(meta, **{key: wrong}))
+        with pytest.raises(ValueError):
+            r.read(folder, plan, r.STAIRS)
+    write(folder/"run.json", meta)
+    write(root/"selection.json", dict(profile=[0.25, 1], scores=scores))
+    with pytest.raises(ValueError, match="selection"):
+        r.stairs_runs(root)
+    r.verify_bl(bl)
+
+
+def test_seed_pairs():
+    rows = [dict(method=m, bits=b, seed=s, test=5+s if m == "boundary" else 5.)
+            for m in ("boundary", "softstairs", "torchqat", "resqadam", "qar")
+            for b in (2, 4) for s in (2, 0, 1)]
+    item = r.summary(rows)[1]
+    assert item["boundary_minus"] == [0,1,2]
+    assert item["delta_mean"] == 1 and item["delta_sd"] == stdev([0,1,2])
+    with pytest.raises(ValueError):
+        r.summary(rows[:-1])
