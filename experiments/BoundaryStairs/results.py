@@ -3,8 +3,11 @@ import argparse
 import csv
 import json
 import math
+import re
 from pathlib import Path
 from statistics import fmean, stdev
+
+import torch
 
 from experiments.BL.results import read_run, require
 from .run import BASE, BL, PROFILES, ROOT, baseline, matrix, select, verify_bl
@@ -143,6 +146,40 @@ def qar_runs(qar):
     return rows
 
 
+@torch.no_grad()
+def checkpoint_edges(root, row):
+    """Final pre-clip coordinates for one validated full Stairs run."""
+    bits, cfg = row["bits"], row["config"]
+    rid = row["run_id"]
+    require(row["commit"] == STAIRS and row["steps"] == 8000 and bits in (2, 4)
+            and re.fullmatch(f"EXP-Stairs-w{bits}-s{row['seed']}-[0-9a-f]{{10}}", rid), rid)
+    path = root/rid/"best.pt"
+    require(not path.parent.is_symlink() and not path.is_symlink() and path.is_file(), path)
+    state = torch.load(path, weights_only=True, map_location="cpu", mmap=True)
+    lo, hi = -(2**(bits-1)), 2**(bits-1)-1
+    counts = dict.fromkeys(("below_min", "above_max", "min_half", "max_half", "min_one", "max_one"), 0)
+    total = 0
+    for name in LAYERS:
+        key = name + ".parametrizations.weight."
+        w = state[key+"original"]
+        scale = state[key+"0.observer.scale"]
+        zero = state[key+"0.observer.zero_point"]
+        require(state[key+"0._extra_state"] == (8000, 8000, cfg["alpha"], cfg["distance_power"])
+                and w.ndim == 2 and w.dtype == scale.dtype == torch.float32
+                and scale.shape == zero.shape == (w.size(0),) and (zero == 0).all()
+                and torch.isfinite(scale).all() and (scale > 0).all(), (rid, name))
+        x = w / scale[:, None]
+        require(torch.isfinite(x).all(), (rid, name))
+        total += x.numel()
+        counts["below_min"] += int((x < lo).sum())
+        counts["above_max"] += int((x > hi).sum())
+        for suffix, width in (("half", 0.5), ("one", 1.0)):
+            counts["min_"+suffix] += int(((lo <= x) & (x <= lo+width)).sum())
+            counts["max_"+suffix] += int(((hi-width <= x) & (x <= hi)).sum())
+    require(total > 0, rid)
+    return dict(weights=total, **{key: count/total for key, count in counts.items()})
+
+
 def summary(rows):
     result = []
     for bits in (2, 4):
@@ -165,8 +202,13 @@ if __name__ == "__main__":
     parser.add_argument("artifacts", type=Path)
     parser.add_argument("--bl", type=Path, default=BASE)
     parser.add_argument("--qar", type=Path, default=Path("/workspace/SoftStairs-QAT/experiments/BL/qar"))
+    parser.add_argument("--edges", action="store_true", help="Read final Stairs checkpoints on CPU")
     args = parser.parse_args()
     pilots, full, selection, excluded = stairs_runs(args.artifacts)
     rows = full + controls(args.bl, args.qar)
-    print(json.dumps(dict(selection=selection, pilots=pilots, excluded=excluded,
+    if args.edges:
+        for row in full:
+            row["final_edges"] = checkpoint_edges(args.artifacts, row)
+    note = "Seeds 0, 1, 2 repeat fixed data and initial weights. SD measures run variation, not sampling uncertainty."
+    print(json.dumps(dict(selection=selection, pilots=pilots, excluded=excluded, seed_note=note,
                           runs=rows, summary=summary(rows)), allow_nan=False, indent=2))

@@ -81,3 +81,40 @@ def test_seed_pairs():
     assert item["delta_mean"] == 1 and item["delta_sd"] == stdev([0,1,2])
     with pytest.raises(ValueError):
         r.summary(rows[:-1])
+
+
+@pytest.mark.parametrize("bits,alpha", [(2, None), (4, 0.5)])
+def test_checkpoint_edges(tmp_path, monkeypatch, bits, alpha):
+    import torch
+    from experiments.BoundaryStairs.method import Stairs
+
+    model = torch.nn.Sequential(torch.nn.Linear(4, 2), torch.nn.Linear(2, 1))
+    monkeypatch.setattr(r, "LAYERS", ["0", "1"])
+    cfg = dict(next(r.matrix())[3], alpha=alpha, steps=8000)
+    method = Stairs(model, r.LAYERS, "softstairs" if alpha is None else "boundary", bits, cfg)
+    lo, hi = -(2**(bits-1)), 2**(bits-1)-1
+    with torch.no_grad():
+        for chain in method.layers:
+            chain[0].step = 8000
+        a, b = method.layers
+        a[0].observer.scale.copy_(torch.tensor([0.25, 2.]))
+        a.original.copy_(torch.tensor([[lo-1, lo, lo+0.5, lo+1], [hi-1, hi-0.5, hi, hi+1]])
+                         * a[0].observer.scale[:, None])
+        b[0].observer.scale.fill_(0.5)
+        b.original.copy_(torch.tensor([[lo-1, hi]]) * 0.5)
+    row = dict(run_id=f"EXP-Stairs-w{bits}-s0-0123456789", seed=0, bits=bits, config=cfg,
+               steps=8000, commit=r.STAIRS)
+    folder = tmp_path/row["run_id"]
+    folder.mkdir()
+    path = folder/"best.pt"
+    torch.save(model.state_dict(), path)
+    assert r.checkpoint_edges(tmp_path, row) == dict(weights=10, below_min=0.2, above_max=0.1,
+                                                     min_half=0.2, max_half=0.3, min_one=0.3, max_one=0.4)
+    a[0].observer.scale.zero_()
+    torch.save(model.state_dict(), path)
+    with pytest.raises(ValueError):
+        r.checkpoint_edges(tmp_path, row)
+    path.rename(folder/"other.pt")
+    path.symlink_to(folder/"other.pt")
+    with pytest.raises(ValueError):
+        r.checkpoint_edges(tmp_path, row)
